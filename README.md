@@ -1,43 +1,92 @@
-<p align="center"><img src="docs/images/icon.png" alt="Kemper's icon: a phi-like glyph inside an open circle" width="112"></p>
+<p align="center"><a href="https://kemper.talken.in"><img src="docs/images/site-hero.jpg" alt="The characters your keyboard left out: an Alt key and a blue 2 key, typing x²"></a></p>
 
 <h1 align="center">Kemper</h1>
 
-<p align="center"><b>Any character. One key combo.</b><br>Press <b>Alt + 2</b>, get <b>²</b>. Press <b>Ctrl + Alt + E</b>, get <b>€</b>. In every app on Windows, macOS and Linux.</p>
+<p align="center">Choose a key combo. Choose what it types.<br>Kemper makes it work in every app on Windows, macOS and Linux.</p>
 
 <p align="center">
-  <a href="https://github.com/Shashwat-Gupta57/Kemper/releases/latest/download/kemper.pyw"><b>Download</b></a> ·
-  <a href="https://kemper.talken.in"><b>Website</b></a> ·
-  <a href="marketplace"><b>Keypack Marketplace</b></a> ·
-  <a href="docs/DOCUMENTATION.md"><b>Documentation</b></a>
+  <a href="https://github.com/Shashwat-Gupta57/Kemper/releases/latest/download/kemper.pyw"><img src="https://img.shields.io/badge/Download%20Kemper-2433FF?style=for-the-badge" alt="Download Kemper" height="36"></a>
+  &nbsp;
+  <a href="https://kemper.talken.in/#try"><img src="https://img.shields.io/badge/Try%20it%20in%20your%20browser-5B6170?style=for-the-badge" alt="Try it in your browser" height="36"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Shashwat-Gupta57/Kemper/actions/workflows/tests.yml"><img src="https://github.com/Shashwat-Gupta57/Kemper/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
-  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-0078D4" alt="Windows, macOS, Linux">
-  <img src="https://img.shields.io/badge/python-3.10%2B-3776AB" alt="Python 3.10+">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
+  <a href="marketplace">Marketplace</a> &nbsp;&nbsp;
+  <a href="#ready-in-a-minute">Setup</a> &nbsp;&nbsp;
+  <a href="docs/DOCUMENTATION.md">Documentation</a> &nbsp;&nbsp;
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<p align="center">
-  <img src="docs/images/light.png" alt="Kemper's window in light mode: settings, the Quick Picker section and a list of shortcuts such as Alt + 2 typing ²" width="340">
-  &nbsp;&nbsp;
-  <img src="docs/images/picker-light.png" alt="The quick picker: a search box and a list of shortcuts, with € selected" width="300">
-</p>
+<br>
 
-**Kemper** (short for **Key Mapper**) types the character or text you choose whenever you press a key combo. Symbols, accents, emoji, other scripts, whole sentences: if you can paste it, Kemper can type it.
+<p align="center"><img src="docs/images/site-keys.webp" alt="Keycaps pressed one combo after another: Alt + 2 types ², Ctrl + Alt + E types €, Ctrl + Alt + Right types →, Alt + M types μ, Ctrl + Alt + Shift + S types a shrug, and Ctrl + Alt + H types a whole sentence"></p>
 
-## Why Kemper
+A symbol, an accent, an emoji, a whole sentence: if you can paste it, Kemper can type it. The name is short for **Key Mapper**.
 
-- **Works in every app.** Word, Chrome, Discord, VS Code, games, anything you can type into.
-- **Set a combo like in a game.** Click the key box, press the keys, type what they should produce.
-- **Quick picker.** Forgot a combo? **Ctrl + Alt + K** pops up all your shortcuts by the mouse. Search and press Enter.
-- **Keypacks.** Share sets of shortcuts as `.kmppck` files, get ready-made ones from the [Marketplace](marketplace), or let an AI write one.
-- **Can't get it wrong.** Two shortcuts on the same keys turn red, and Kemper won't save until you fix them.
-- **One file.** The whole program is [`kemper.pyw`](kemper.pyw). No installer, nothing hidden.
+<br>
 
-## Install
+## Set it like a game control
 
-Download [`kemper.pyw`](https://github.com/Shashwat-Gupta57/Kemper/releases/latest/download/kemper.pyw) and keep it in a folder where it can stay. You need [Python 3.10 or newer](https://www.python.org/downloads/).
+<table>
+<tr>
+<td width="50%"><img src="docs/images/recording.png" alt="Kemper's window with a glowing key box that says Press keys"></td>
+<td width="50%"><img src="docs/images/conflict.png" alt="Two rows marked red because both use Ctrl + Alt + K"></td>
+</tr>
+<tr>
+<td valign="top"><b>Press it, type it, save it.</b><br>Click <b>Add Shortcut</b> and press your combo. Type what it should produce, then click <b>Save</b>. It works in every app straight away.</td>
+<td valign="top"><b>Clashes turn red.</b><br>When two shortcuts want the same keys, Kemper marks both and won't save until you change one.</td>
+</tr>
+</table>
+
+Close the window and your shortcuts keep working. **Deactivate** pauses them all in one click, and **Quit** stops Kemper.
+
+<br>
+
+## Forgot a combo? Pick it
+
+<img src="docs/images/picker-light.png" alt="The quick picker: a search box above a list of shortcuts" width="300" align="right">
+
+Press **Ctrl + Alt + K** in any app and every shortcut you have pops up by the mouse. Type to search, press Enter, and Kemper types it where you were. Drag it by its top edge if it's in the way.
+
+You can try it right now without installing anything. On [the website](https://kemper.talken.in/#try), all 110 Marketplace combos work live in a line of text, and so does the quick picker.
+
+<br clear="right">
+
+## Take a set. Take them all
+
+<a href="https://kemper.talken.in/#marketplace"><img src="docs/images/site-marketplace.jpg" alt="The Keypack Marketplace: a shelf of giant keycaps, one for each keypack"></a>
+
+Keypacks add dozens of shortcuts in one double-click. No two in the [Marketplace](marketplace) share a combo, so you can have every one.
+
+<div align="center">
+
+| | | |
+|:---:|:---:|:---:|
+| [**Super & subscripts**](marketplace/superscripts-subscripts.kmppck)<br>x² H₂O CO₂ | [**Greek letters**](marketplace/greek.kmppck)<br>α β γ δ π σ Σ Ω | [**Math symbols**](marketplace/math.kmppck)<br>≠ ± × ÷ ≤ ≥ ∞ √ |
+| [**Arrows**](marketplace/arrows.kmppck)<br>← → ↑ ↓ ⇒ | [**Currency symbols**](marketplace/currency.kmppck)<br>€ £ ¥ ₹ ₿ | [**Typography**](marketplace/typography.kmppck)<br>– — … “ ” © ™ |
+| [**Everyday emoji**](marketplace/emoji.kmppck)<br>👍 ❤️ 😂 🙏 🎉 | [**Text faces**](marketplace/text-faces.kmppck)<br>¯\\\_(ツ)\_/¯ ಠ\_ಠ | [**See them all**](marketplace) |
+
+</div>
+
+Download one there or on [the website](https://kemper.talken.in/#marketplace) and double-click it. Kemper shows every shortcut inside, marks any that clash with yours, and imports only when you say so.
+
+<br>
+
+## Say it. An AI maps it
+
+> *Spanish accents on Ctrl + Alt*
+
+Give Kemper's [instructions](docs/AI_INSTRUCTIONS.md) to ChatGPT, Claude or Gemini and describe what you need. Paste the answer into Kemper's Keypack Editor (**Keypacks → Create a keypack**) and it becomes a keypack. You can also build one there by hand.
+
+Made one worth sharing? [Add it to the Marketplace](marketplace#adding-your-keypack).
+
+<br>
+
+<a name="install"></a>
+
+## Ready in a minute
+
+Download [`kemper.pyw`](https://github.com/Shashwat-Gupta57/Kemper/releases/latest/download/kemper.pyw) and keep it in a folder where it can stay. It's the whole app in one file, with no installer. You need [Python 3.10 or newer](https://www.python.org/downloads/).
 
 <details open>
 <summary><b>Windows 10 and 11</b></summary>
@@ -76,38 +125,11 @@ Kemper needs an **X11 session**: on Ubuntu's login screen, click the gear and pi
 
 Something not working? `python kemper.pyw --doctor` checks your setup and says how to fix each problem.
 
-## Use it
+<br>
 
-1. Click **Add Shortcut**. The key box turns blue.
-2. Press your combo, for example **Alt + 2**.
-3. Type or paste what it should produce, for example `²`.
-4. Click **Save**.
+## Prefer a terminal?
 
-Now Alt + 2 types ² in any app. Closing the window keeps your shortcuts working. **Deactivate** pauses them, and **Quit** stops Kemper.
-
-| Recording a combo | Two shortcuts with the same keys |
-|:---:|:---:|
-| <img src="docs/images/recording.png" alt="A key box glowing blue with the words Press keys" width="340"> | <img src="docs/images/conflict.png" alt="Two rows marked red because both use the same combo; Save is disabled" width="340"> |
-
-## Keypack Marketplace
-
-Ready-made keypacks you can import in two clicks. Every one of them works alongside the others.
-
-| | | |
-|---|---|---|
-| [**Super & subscripts**](marketplace/superscripts-subscripts.kmppck)<br>x² H₂O CO₂ | [**Greek letters**](marketplace/greek.kmppck)<br>α β γ δ π σ Σ Ω | [**Math symbols**](marketplace/math.kmppck)<br>≠ ± × ÷ ≤ ≥ ∞ √ |
-| [**Arrows**](marketplace/arrows.kmppck)<br>← → ↑ ↓ ⇒ | [**Currency symbols**](marketplace/currency.kmppck)<br>€ £ ¥ ₹ ₿ | [**Typography**](marketplace/typography.kmppck)<br>– — … “ ” © ™ |
-| [**Everyday emoji**](marketplace/emoji.kmppck)<br>👍 ❤️ 😂 🙏 🎉 | [**Text faces**](marketplace/text-faces.kmppck)<br>¯\\\_(ツ)\_/¯ ಠ\_ಠ | **[Browse all →](marketplace)** |
-
-Download one from the [Marketplace](marketplace) or [the website](https://kemper.talken.in/#marketplace) and double-click it. Kemper shows every shortcut in it, marks any that clash with yours, and imports only when you say so.
-
-**Make your own** in Kemper's Keypack Editor (**Keypacks → Create a keypack**), or have ChatGPT, Claude or Gemini write one: copy the [AI instructions](docs/AI_INSTRUCTIONS.md), say what you want, and paste the answer into the editor. Made one worth sharing? [Add it to the Marketplace](marketplace#adding-your-keypack).
-
-<p align="center"><img src="docs/images/keypack-import.png" alt="Importing a keypack: one shortcut marked red for a clash, one orange for taking over common keys, one gray because it's already in Kemper" width="360"></p>
-
-## Command line
-
-Everything the window does also works from a terminal, and changes reach a running Kemper right away.
+Everything the window does works from the command line too, and changes reach a running Kemper right away.
 
 ```console
 > python kemper.pyw --add "Alt+2" "²"
@@ -145,6 +167,8 @@ Added Alt + 2  →  ²
 Every command is explained in the [documentation](docs/DOCUMENTATION.md#command-line-reference).
 </details>
 
+<br>
+
 ## Known issues
 
 - **Ctrl + Shift + 0 never fires on Windows.** Windows keeps that combo for switching to the Japanese keyboard, even when Japanese isn't installed, and swallows it before any app sees it. Kemper marks it in red. [How to free it](docs/DOCUMENTATION.md#ctrlshift0-or-another-combo-never-fires).
@@ -152,6 +176,8 @@ Every command is explained in the [documentation](docs/DOCUMENTATION.md#command-
 - **AltGr is Ctrl + Alt.** On keyboards with an AltGr key, a Ctrl + Alt shortcut can take over a character you type with AltGr.
 
 More in [Troubleshooting](docs/DOCUMENTATION.md#troubleshooting).
+
+<br>
 
 ## Uninstall
 
@@ -168,3 +194,9 @@ Bug reports, ideas, keypacks and pull requests are welcome. See [CONTRIBUTING.md
 ## License
 
 [MIT](LICENSE) © 2026 Shashwat Gupta
+
+<p align="center">
+  <a href="https://github.com/Shashwat-Gupta57/Kemper/actions/workflows/tests.yml"><img src="https://github.com/Shashwat-Gupta57/Kemper/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-2433FF" alt="Python 3.10 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2433FF" alt="MIT License"></a>
+</p>
