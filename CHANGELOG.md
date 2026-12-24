@@ -2,6 +2,11 @@
 
 All notable changes to Kemper are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.2.1] - 2026-12-24
+
+### Changed
+- **A new [website](https://kemper.talken.in) you can play with.** 3D keycaps react to Alt + 2 on your own keyboard, every Marketplace combo works live in a text line, and the quick picker opens on the page. The app itself is unchanged.
+
 ## [3.2.0] - 2026-11-26
 
 The Keypack Marketplace.
@@ -121,6 +126,7 @@ First public release. Kemper is rebuilt around a new window, a full command line
 
 - First version: map key combos to text in a tkinter window, with conflicts marked in red and start with Windows.
 
+[3.2.1]: https://github.com/Shashwat-Gupta57/Kemper/compare/v3.2.0...main
 [3.2.0]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.2.0
 [3.1.1]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.1.1
 [3.1.0]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.1.0

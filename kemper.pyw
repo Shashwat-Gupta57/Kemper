@@ -15,7 +15,7 @@ if IS_WIN:
     from ctypes import wintypes
 
 APP = "Kemper"
-VERSION = "3.2.0"
+VERSION = "3.2.1"
 MARKETPLACE_URL = "https://kemper.talken.in/#marketplace"
 
 def config_dir():
