@@ -36,6 +36,6 @@ Made a keypack other people would like? Add it here with a pull request:
 1. Put your `.kmppck` file in this folder. Use a short file name in lowercase with dashes, like `music-symbols.kmppck`.
 2. Give the keypack a `"description"`: one sentence about what it's for.
 3. Add a row for it to the table above.
-4. Run `python test_kemper.py`. It checks that your keypack loads, is listed here, and doesn't clash with any keypack already in the Marketplace.
+4. Run `python test_kemper.py`. It checks that your keypack loads, is listed here, presses no Win combos, and doesn't clash with any keypack already in the Marketplace.
 
 Need help making one? **Keypacks → Create a keypack** opens the Keypack Editor, and an AI chat can write one for you with [these instructions](../docs/AI_INSTRUCTIONS.md). See [CONTRIBUTING.md](../CONTRIBUTING.md#adding-a-keypack-to-the-marketplace) for more.

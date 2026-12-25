@@ -28,6 +28,8 @@ function say(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 2600);
 }
+// what a shortcut does, as in the app: keys it presses are in brackets
+const shows = m => [...(m.before || []).map(k => `[${k}]`), ...(m.text ? [m.text] : []), ...(m.after || []).map(k => `[${k}]`)].join(" ");
 const copy = text => navigator.clipboard.writeText(text).then(() => true, () => false);
 
 // ---- pointer, eased, for parallax ----
@@ -115,6 +117,7 @@ const SCENES = [
   { keys: ["Alt", "M"], parts: ["", "μ", " = 0.5"], size: 19 },
   { keys: ["Ctrl", "Alt", "Shift", "S"], parts: ["", "¯\\_(ツ)_/¯", ""], size: 15 },
   { keys: ["Ctrl", "Alt", "H"], parts: ["", "Home by six, love you.", ""], size: 8.4 },
+  { keys: ["Alt", "3"], parts: ["presses ", "Ctrl + K", ""], size: 11 },
 ];
 const HERO_KEYS = ["Alt", "2"], FIRST = 0.8, EACH = 0.76;
 const lines = SCENES.map(s => {
@@ -289,13 +292,13 @@ const picker = $("#picker"), search = $("#pickerSearch"), list = $("#pickerList"
 let shown = [], sel = 0;
 function drawPicker() {
   const q = search.value.trim().toLowerCase();
-  shown = shortcuts.filter(s => !q || s.text.toLowerCase().includes(q) || s.keys.toLowerCase().includes(q) || s.pack.toLowerCase().includes(q));
+  shown = shortcuts.filter(s => !q || shows(s).toLowerCase().includes(q) || s.keys.toLowerCase().includes(q) || s.pack.toLowerCase().includes(q));
   sel = 0;
   list.replaceChildren(...shown.map((s, i) => {
     const li = el("li");
     li.id = "pick" + i;
     li.setAttribute("role", "option");
-    li.append(el("span", "", s.text), el("small", "", s.keys.split("+").map(keyLabel).join(" + ")));
+    li.append(el("span", "", shows(s)), el("small", "", s.keys.split("+").map(keyLabel).join(" + ")));
     li.onclick = () => pick(i);
     li.onpointermove = () => sel !== i && select(i, false);
     return li;
@@ -350,7 +353,7 @@ const FACES = { "superscripts-subscripts": "x²", greek: "Ω", emoji: "🎉", ar
 const glyphSize = t => [...t].length > 6 ? "30px" : [...t].length > 2 ? "68px" : "118px";
 function packTile(p) {
   const id = p.file.replace(".kmppck", ""), tile = el("article", "pack"), cap = el("button", "cap"), top = el("span", "cap-top");
-  const face = FACES[id] || p.mappings[0].text, glyph = el("span", "", face);
+  const face = FACES[id] || shows(p.mappings[0]), glyph = el("span", "", face);
   glyph.style.setProperty("--gs", glyphSize(face));
   top.append(glyph);
   cap.append(top);
@@ -361,7 +364,7 @@ function packTile(p) {
   tile.addEventListener("pointerenter", e => {
     if (still || e.pointerType === "touch") return;
     clearInterval(timer);
-    timer = setInterval(() => { const c = p.mappings[n++ % p.mappings.length].text; glyph.textContent = c; glyph.style.setProperty("--gs", glyphSize(c)); }, 260);
+    timer = setInterval(() => { const c = shows(p.mappings[n++ % p.mappings.length]); glyph.textContent = c; glyph.style.setProperty("--gs", glyphSize(c)); }, 260);
   });
   tile.addEventListener("pointerleave", stop);
   const row = el("div", "do"), dl = el("a", "btn small", "Download"), all = el("button", "text-btn", `${p.mappings.length} combos`);
@@ -377,7 +380,7 @@ const dialog = $("#packDialog");
 function showPack(p) {
   $("#packName").textContent = p.name;
   $("#packAbout").textContent = p.description;
-  $("#packList").replaceChildren(...p.mappings.map(m => { const li = el("li"); li.append(keycaps(m.keys), el("span", "", m.text)); return li; }));
+  $("#packList").replaceChildren(...p.mappings.map(m => { const li = el("li"); li.append(keycaps(m.keys), el("span", "", shows(m))); return li; }));
   dialog.showModal();
   $("#packList").scrollTop = 0;
 }
@@ -394,7 +397,7 @@ shelf.addEventListener("focusin", e => {  // keyboard users: bring the focused k
     if (!r.ok) throw new Error(r.status);
     const packs = await r.json(), rank = p => (ORDER.indexOf(p.file.replace(".kmppck", "")) + 99) % 99 || 0;
     packs.sort((a, b) => rank(a) - rank(b));
-    for (const p of packs) for (const m of p.mappings) {
+    for (const p of packs) for (const m of p.mappings) if (m.text) {  // the page can type, but not press keys
       combos.set(toId(m.keys), m.text);
       shortcuts.push({ ...m, pack: p.name });
     }

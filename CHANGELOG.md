@@ -2,6 +2,26 @@
 
 All notable changes to Kemper are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [3.3.0] - 2026-12-25
+
+Shortcuts can press keys, and Kemper updates itself.
+
+### Added
+- **Shortcuts can press other key combos:** before their text, after it, or instead of it, and as many as you like. Alt + 2 can type ² and then press Ctrl + Shift + S; Alt + 3 can just press Ctrl + K. It's optional for every shortcut.
+  - In the window and the Keypack Editor: **+ Keys**, then record combos, or write the ones your system catches first, like Alt + Tab.
+  - On the command line: `--add COMBO TEXT --before COMBO… --after COMBO…`.
+  - In keypacks: `"before"` and `"after"`. Keypacks that use them are format version 2, which older Kempers refuse with a message. Others stay version 1 and open everywhere.
+  - The AI instructions explain it, so an AI chat can write these too.
+  - A combo that Kemper presses always reaches the app, even if one of your shortcuts uses it, so shortcuts can't set each other off or loop.
+- **Updates.** Kemper looks for a new release once a day and offers an **Update** button that installs it and restarts Kemper. Also `--update`. The download is checked against GitHub's SHA-256, and the previous version is kept. Turn the check off with **Check for updates**.
+- `test_keys.py`: real hotkeys and real key presses, on Linux and macOS in CI.
+
+### Changed
+- Importing a keypack marks every shortcut that presses keys, and shows everything it presses and types in full.
+
+### Fixed
+- Linux: a shortcut's text could go missing if you held the combo's last key for a moment.
+
 ## [3.2.1] - 2026-12-24
 
 ### Changed
@@ -126,7 +146,8 @@ First public release. Kemper is rebuilt around a new window, a full command line
 
 - First version: map key combos to text in a tkinter window, with conflicts marked in red and start with Windows.
 
-[3.2.1]: https://github.com/Shashwat-Gupta57/Kemper/compare/v3.2.0...main
+[3.3.0]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.3.0
+[3.2.1]: https://github.com/Shashwat-Gupta57/Kemper/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.2.0
 [3.1.1]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.1.1
 [3.1.0]: https://github.com/Shashwat-Gupta57/Kemper/releases/tag/v3.1.0

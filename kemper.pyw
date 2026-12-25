@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Kemper (Key Mapper): press a key combo (e.g. Alt+2), get a character or text (e.g. ²) typed in any app.
+"""Kemper (Key Mapper): press a key combo (e.g. Alt+2), get text (e.g. ²) typed or other key combos pressed, in any app.
 
 Runs on Windows, macOS and Linux (X11). One file. Run it to open the window, or see every command with:
     python kemper.pyw --help
 https://kemper.talken.in  ·  https://github.com/Shashwat-Gupta57/Kemper  ·  MIT License
 """
-import argparse, base64, ctypes, json, os, plistlib, re, shutil, socket, struct, subprocess, sys, threading, time, webbrowser
+import argparse, base64, collections, ctypes, hashlib, json, os, plistlib, re, shutil, socket, struct, subprocess, sys
+import threading, time, urllib.request, webbrowser
 
 IS_WIN, IS_MAC = sys.platform == "win32", sys.platform == "darwin"
 IS_LINUX = not (IS_WIN or IS_MAC)
@@ -15,8 +16,9 @@ if IS_WIN:
     from ctypes import wintypes
 
 APP = "Kemper"
-VERSION = "3.2.1"
+VERSION = "3.3.0"
 MARKETPLACE_URL = "https://kemper.talken.in/#marketplace"
+RELEASE_API = "https://api.github.com/repos/Shashwat-Gupta57/Kemper/releases/latest"
 
 def config_dir():
     """Where settings live: KEMPER_HOME if set (the tests use it), else each system's usual place."""
@@ -44,8 +46,8 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"  # Windows only
 
 # name, virtual key, RegisterHotKey flag
 MODS = [("Ctrl", 0x11, 0x2), ("Alt", 0x12, 0x1), ("Shift", 0x10, 0x4), ("Win", 0x5B, 0x8)]
-MOD_NOREPEAT, WM_HOTKEY, WM_QUIT = 0x4000, 0x0312, 0x0012
-KEYUP, UNICODE = 0x2, 0x4
+MOD_NOREPEAT, WM_HOTKEY, WM_QUIT, WM_APP = 0x4000, 0x0312, 0x0012, 0x8000
+EXTENDED, KEYUP, UNICODE = 0x1, 0x2, 0x4
 
 def utf16_units(text):
     b = text.encode("utf-16-le")
@@ -81,12 +83,21 @@ if IS_WIN:
     def down(vk):
         return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
-    def type_text(text):
+    def wait_for_release():
         # Tap an unassigned key so a lone Alt/Win release doesn't open the app's menu / Start (same trick AutoHotkey uses).
         _send([_key(0xE8), _key(0xE8, flags=KEYUP)])
         end = time.time() + 2
         while any(down(vk) for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C)) and time.time() < end:
             time.sleep(0.01)  # held modifiers would turn our typed chars into shortcuts
+
+    def press(combo):
+        """Press a key combo in the app in front."""
+        vks = [vk for name, vk, _ in MODS if name in combo["mods"]] + [combo["vk"]]
+        # arrows, Home, Delete, … and Win are "extended" keys; without the flag they arrive as number-pad keys
+        keys = [(vk, user32.MapVirtualKeyW(vk, 0), EXTENDED if 0x21 <= vk <= 0x28 or vk in (0x2D, 0x2E, 0x5B, 0x6F) else 0) for vk in vks]
+        _send([_key(*k) for k in keys] + [_key(vk, scan, flag | KEYUP) for vk, scan, flag in reversed(keys)])
+
+    def type_text(text):
         inputs = []
         for ch in text.replace("\r\n", "\n"):
             if ch == "\n":
@@ -110,6 +121,26 @@ if IS_WIN:
             super().__init__(daemon=True)
             self.rows, self.on_fire, self.failed, self.ready = rows, on_fire, [], threading.Event()
             self.picker, self.on_picker = picker, on_picker
+            self.queue = collections.deque()
+
+        def play_soon(self, m):
+            """Run a shortcut picked in the quick picker, on the thread that owns the hotkeys."""
+            self.queue.append(m)
+            user32.PostThreadMessageW(self.tid, WM_APP, 0, 0)
+
+        def _play(self, m):
+            # Keys we press trigger hotkeys too. Let go of the ones this shortcut presses, so they reach the app
+            # and Kemper can't set itself off (Alt+2 pressing Alt+2 would never end).
+            pressed = {combo_id(c) for c in presses(m)}
+            held = list(enumerate(self.rows, 1)) + ([(PICKER_ID, self.picker)] if self.picker else [])
+            paused = [(n, r) for n, r in held if combo_id(r) in pressed]
+            for n, _ in paused:
+                user32.UnregisterHotKey(None, n)
+            safely(play, m)
+            for n, r in paused:
+                user32.RegisterHotKey(None, n, hotkey_flags(r), r["vk"])
+            if self.on_fire:
+                self.on_fire(m)
 
         def run(self):
             self.tid = kernel32.GetCurrentThreadId()
@@ -130,10 +161,9 @@ if IS_WIN:
                     # own thread: opening the popup waits on the UI thread, which may be waiting on us
                     threading.Thread(target=self.on_picker, daemon=True).start()
                 elif msg.message == WM_HOTKEY and 0 < msg.wParam <= len(self.rows):
-                    m = self.rows[msg.wParam - 1]
-                    type_text(m["text"])
-                    if self.on_fire:
-                        self.on_fire(m)
+                    self._play(self.rows[msg.wParam - 1])
+                elif msg.message == WM_APP and self.queue:
+                    self._play(self.queue.popleft())
             for i in range(len(self.rows)):
                 user32.UnregisterHotKey(None, i + 1)
             user32.UnregisterHotKey(None, PICKER_ID)
@@ -487,6 +517,7 @@ else:
     X11_KEYSYMS.update({0x60 + i: f"KP_{i}" for i in range(10)})
     X11_KEYSYMS.update({0x6F + i: f"F{i}" for i in range(1, 25)})
     X11_MODS = {"Ctrl": 0x04, "Alt": 0x08, "Shift": 0x01, "Win": 0x40}  # ControlMask, Mod1, ShiftMask, Mod4
+    X11_MOD_KEYS = {"Ctrl": "Control_L", "Alt": "Alt_L", "Shift": "Shift_L", "Win": "Super_L"}
 
     # macOS virtual key codes (Carbon kVK_*), which name physical keys
     MAC_KEYCODES = {0x41: 0x00, 0x53: 0x01, 0x44: 0x02, 0x46: 0x03, 0x48: 0x04, 0x47: 0x05, 0x5A: 0x06, 0x58: 0x07,
@@ -504,6 +535,8 @@ else:
                     0x60: 0x52, 0x61: 0x53, 0x62: 0x54, 0x63: 0x55, 0x64: 0x56, 0x65: 0x57, 0x66: 0x58, 0x67: 0x59,
                     0x68: 0x5B, 0x69: 0x5C}
     MAC_FLAGS = {"Ctrl": 0x40000, "Alt": 0x80000, "Shift": 0x20000, "Win": 0x100000}  # kCGEventFlagMask*
+    MAC_MOD_KEYS = {"Ctrl": 0x3B, "Alt": 0x3A, "Shift": 0x38, "Win": 0x37}  # kVK_Control, _Option, _Shift, _Command
+    MAC_OURS = 0x4B454D50  # marks the key presses Kemper sends, so its own event tap lets them through
 
     def key_name(vk):
         return VK_NAMES.get(vk, f"Key {vk}")
@@ -523,20 +556,15 @@ else:
         from Xlib import display
         return display.Display()
 
-    def _mods_down():
+    def _keys_down():
+        """macOS: any modifier. X11: any key at all, because X11 sends every key to Kemper until the combo's key is up."""
         if IS_MAC:
             import Quartz
             flags = Quartz.CGEventSourceFlagsState(Quartz.kCGEventSourceStateHIDSystemState)
             return bool(flags & sum(MAC_FLAGS.values()))
-        from Xlib import XK
         d = _x_display()
         try:
-            keys = d.query_keymap()
-            for name in ("Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R", "Meta_L", "Meta_R"):
-                code = d.keysym_to_keycode(XK.string_to_keysym(name))
-                if code and keys[code // 8] & (1 << (code % 8)):
-                    return True
-            return False
+            return any(d.query_keymap())
         finally:
             d.close()
 
@@ -581,10 +609,46 @@ else:
         finally:
             d.close()
 
-    def type_text(text):
+    def wait_for_release():
         end = time.time() + 2
-        while time.time() < end and safely(_mods_down):
+        while time.time() < end and safely(_keys_down):
             time.sleep(0.01)  # held modifiers would turn our typed characters into shortcuts
+
+    def press(combo):
+        """Press a key combo in the app in front."""
+        if IS_MAC:
+            import Quartz
+            if combo["vk"] not in MAC_KEYCODES:
+                return  # a key Macs don't have
+            # The modifiers are pressed and released too, not only flagged: otherwise macOS believes they're still
+            # held afterwards, and the next shortcut waits for them.
+            codes = [MAC_MOD_KEYS[n] for n in combo["mods"]] + [MAC_KEYCODES[combo["vk"]]]
+            flags, every = [MAC_FLAGS[n] for n in combo["mods"]], sum(MAC_FLAGS.values())
+            steps = [(n, True) for n in range(len(codes))] + [(n, False) for n in reversed(range(len(codes)))]
+            for n, is_down in steps:
+                e = Quartz.CGEventCreateKeyboardEvent(None, codes[n], is_down)
+                held = sum(flags[:n + 1] if is_down else flags[:n])
+                # keep the flags macOS itself puts on arrows and function keys; only the modifiers are ours
+                Quartz.CGEventSetFlags(e, Quartz.CGEventGetFlags(e) & ~every | held)
+                Quartz.CGEventSetIntegerValueField(e, Quartz.kCGEventSourceUserData, MAC_OURS)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+            return
+        from Xlib import X, XK
+        from Xlib.ext import xtest
+        d = _x_display()
+        try:
+            names = [X11_MOD_KEYS[n] for n, _, _ in MODS if n in combo["mods"]] + [X11_KEYSYMS.get(combo["vk"], "")]
+            codes = [d.keysym_to_keycode(XK.string_to_keysym(n)) for n in names]
+            if all(codes):
+                for code in codes:
+                    xtest.fake_input(d, X.KeyPress, code)
+                for code in reversed(codes):
+                    xtest.fake_input(d, X.KeyRelease, code)
+                d.sync()
+        finally:
+            d.close()
+
+    def type_text(text):
         text = text.replace("\r\n", "\n")
         if IS_MAC:
             from pynput.keyboard import Controller
@@ -606,7 +670,7 @@ else:
                 if self.on_picker:
                     self.on_picker()
                 return
-            type_text(m["text"])
+            safely(play, m)
             if self.on_fire:
                 self.on_fire(m)
 
@@ -631,6 +695,8 @@ else:
             def intercept(kind, event):
                 if kind not in (Quartz.kCGEventKeyDown, Quartz.kCGEventKeyUp):
                     return event
+                if Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData) == MAC_OURS:
+                    return event  # Kemper pressed this itself: it's for the app, and must not set off a shortcut
                 code = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
                 if kind == Quartz.kCGEventKeyUp:
                     if code in swallowed:
@@ -652,6 +718,10 @@ else:
                 self.failed.append("every shortcut: allow Kemper in System Settings → Privacy & Security → Accessibility")
             self.ready.set()
 
+        def play_soon(self, m):
+            """Run a shortcut picked in the quick picker."""
+            threading.Thread(target=self._fire, args=("type", m), daemon=True).start()
+
         def stop(self):
             if self._tap:
                 self._tap.stop()
@@ -661,7 +731,11 @@ else:
         def __init__(self, *args, **kwargs):
             _Hotkeys.__init__(self, *args, **kwargs)
             threading.Thread.__init__(self, daemon=True)
-            self._halt = threading.Event()
+            self._halt, self.queue = threading.Event(), collections.deque()
+
+        def play_soon(self, m):
+            """Run a shortcut picked in the quick picker, on the thread that owns the hotkeys."""
+            self.queue.append(m)
 
         def run(self):
             try:
@@ -693,6 +767,24 @@ else:
                 table[(code, mask)] = action
             d.sync()
             self.ready.set()
+            keys_of = {combo_id(m): key for key, (_, m) in table.items() if m}
+            if self.picker:
+                keys_of.update({combo_id(self.picker): key for key, (kind, _) in table.items() if kind == "picker"})
+
+            def run_shortcut(m):
+                # Keys we press trigger grabs too. Let go of the ones this shortcut presses, so they reach the app
+                # and Kemper can't set itself off (Alt+2 pressing Alt+2 would never end).
+                paused = {keys_of[combo_id(c)] for c in presses(m) if combo_id(c) in keys_of}
+                for code, mask in paused:
+                    for extra in locks:
+                        root.ungrab_key(code, mask | extra)
+                d.sync()
+                self._fire("type", m)
+                for code, mask in paused:
+                    for extra in locks:
+                        root.grab_key(code, mask | extra, True, X.GrabModeAsync, X.GrabModeAsync)
+                d.sync()
+
             down, held = set(), None
             while not self._halt.is_set():
                 while held or d.pending_events():
@@ -708,7 +800,12 @@ else:
                         hit = table.get((ev.detail, ev.state & 0x4D))  # Shift|Control|Mod1|Mod4
                         if hit and ev.detail not in down:
                             down.add(ev.detail)
-                            threading.Thread(target=self._fire, args=hit, daemon=True).start()
+                            if hit[0] == "picker":
+                                threading.Thread(target=self._fire, args=hit, daemon=True).start()
+                            else:
+                                run_shortcut(hit[1])
+                if self.queue:
+                    run_shortcut(self.queue.popleft())
                 self._halt.wait(0.02)
             for code, mask in table:
                 for extra in locks:
@@ -1060,36 +1157,65 @@ def display_label(m):
     order = [n for n, _, _ in MODS]
     return " + ".join([MOD_DISPLAY.get(n, n) for n in sorted(m["mods"], key=order.index)] + [m["key"]])
 
+def presses(m):
+    """The key combos a shortcut presses: before its text, then after it. Both lists are optional."""
+    return [*(m.get("before") or []), *(m.get("after") or [])]
+
+def describe(m, label=combo_label):
+    """What a shortcut does, on one line. Keys it presses are in brackets: ² [Ctrl + Shift + S]"""
+    keys = lambda where: [f"[{label(c)}]" for c in m.get(where) or []]
+    return " ".join(keys("before") + ([one_line(m["text"])] if m.get("text") else []) + keys("after"))
+
+def play(m):
+    """Do what a shortcut says: press its first combos, type its text, press the rest."""
+    wait_for_release()
+    steps = [*(m.get("before") or []), *([m["text"]] if m.get("text") else []), *(m.get("after") or [])]
+    for n, step in enumerate(steps):
+        if n:  # let the app catch up; a combo may have just opened the box the next step is for
+            last = steps[n - 1]
+            time.sleep(0.05 if isinstance(last, str) else 0.5 if "Win" in last["mods"] else 0.2 if isinstance(step, str) else 0.06)
+        type_text(step) if isinstance(step, str) else press(step)
+
 def find_conflicts(rows):
     ids = [combo_id(r) for r in rows if r["vk"]]
     return {i for i in ids if ids.count(i) > 1}
 
+def clean_combo(c):
+    """Validate a key combo from anywhere (UI, CLI, a keypack); returns {"mods", "vk", "key"} or None."""
+    if not isinstance(c, dict):
+        return None
+    mods, vk, key, order = c.get("mods"), c.get("vk"), c.get("key"), [n for n, _, _ in MODS]
+    if (isinstance(mods, list) and all(isinstance(m, str) for m in mods) and set(mods) <= set(order)
+            and isinstance(vk, int) and not isinstance(vk, bool) and 0 < vk < 255 and isinstance(key, str) and 0 < len(key) <= 40):
+        return {"mods": sorted(set(mods), key=order.index), "vk": vk, "key": key}
+
 def clean_picker(p):
     """Validate the quick picker's settings; raises ValueError."""
-    names = {n for n, _, _ in MODS}
-    if not (isinstance(p, dict) and isinstance(p.get("enabled"), bool) and isinstance(p.get("mods"), list)
-            and set(p["mods"]) <= names and isinstance(p.get("vk"), int) and 0 < p["vk"] < 255
-            and isinstance(p.get("key"), str) and p["key"]):
+    combo = clean_combo(p)
+    if not (combo and isinstance(p.get("enabled"), bool)):
         raise ValueError("The quick picker needs a key combo.")
-    return {"enabled": p["enabled"], "mods": sorted(set(p["mods"]), key=[n for n, _, _ in MODS].index),
-            "vk": p["vk"], "key": p["key"]}
+    return {"enabled": p["enabled"], **combo}
 
 def clean_mapping(r):
     """Validate one mapping (from the UI, the CLI or a keypack file); raises ValueError."""
-    names = {n for n, _, _ in MODS}
-    mods, vk, key, text = (r.get("mods"), r.get("vk"), r.get("key"), r.get("text")) if isinstance(r, dict) else (None,) * 4
-    if not (isinstance(mods, list) and all(isinstance(m, str) for m in mods) and set(mods) <= names
-            and isinstance(vk, int) and not isinstance(vk, bool) and 0 < vk < 255
-            and isinstance(key, str) and 0 < len(key) <= 40 and isinstance(text, str) and text):
-        raise ValueError("Every shortcut needs both keys and text.")
+    combo, r = clean_combo(r), r if isinstance(r, dict) else {}
+    text = "" if r.get("text") is None else r["text"]
+    out = {}
+    for where in ("before", "after"):
+        items = r.get(where) or []
+        out[where] = [clean_combo(c) for c in items] if isinstance(items, list) else [None]
+    if None in out["before"] + out["after"]:
+        raise ValueError("One of the key combos it presses isn't valid.")
+    if not combo or not isinstance(text, str) or not (text or out["before"] or out["after"]):
+        raise ValueError("Every shortcut needs a combo, and text to type or keys to press.")
     if len(text) > TEXT_MAX:
         raise ValueError(f"A shortcut's text can be at most {TEXT_MAX:,} characters.")
-    return {"mods": sorted(set(mods), key=[n for n, _, _ in MODS].index), "vk": vk, "key": key, "text": text}
+    return {**combo, "text": text, **{where: combos for where, combos in out.items() if combos}}
 
 def clean_mappings(rows, picker=None):
     """Validate mappings coming from the UI or CLI; raises ValueError so a bad config is never saved."""
     if not isinstance(rows, list):
-        raise ValueError("Every shortcut needs both keys and text.")
+        raise ValueError("Every shortcut needs a combo, and text to type or keys to press.")
     out = [clean_mapping(r) for r in rows]
     if find_conflicts(out):
         raise ValueError("Two or more shortcuts use the same keys.")
@@ -1106,7 +1232,8 @@ def load():
     if isinstance(data, list):  # v1 config was a bare list
         data = {"mappings": data}
     return {"mappings": data.get("mappings", []), "appearance": data.get("appearance", "system"),
-            "active": data.get("active", True), "picker": {**DEFAULT_PICKER, **data.get("picker", {})}}
+            "active": data.get("active", True), "picker": {**DEFAULT_PICKER, **data.get("picker", {})},
+            "updates": data.get("updates", True)}
 
 def save(cfg):
     os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
@@ -1119,25 +1246,37 @@ def save(cfg):
 # A keypack is JSON: {"format": "kemper-keypack", "version": 1, "name": ..., "mappings": [{"keys": "Alt+2", "text": "²"}]}.
 # Its name lives inside the file, so the file can be called anything. The "keys" form is easy for people and AI to
 # write; Kemper's exact form ({"mods", "vk", "key", "text"}) is accepted too and used for keys "keys" can't name.
+# "before" and "after" list combos to press around the text, as "Ctrl+S" or in the exact form. A keypack that uses them
+# is version 2, so a Kemper that can't press keys refuses it instead of quietly leaving them out.
 def takes_common_keys(m):
     """Ctrl+C, V, S, … (Cmd on a Mac): taking these over breaks copy, paste, save and friends in every app."""
     return m["mods"] == ["Win" if IS_MAC else "Ctrl"] and m["key"] in tuple("ACFNOPSTVWXYZ")
 
 def keypack_mapping(m):
     """One keypack shortcut in either form, validated. Raises ValueError."""
-    if isinstance(m, dict) and isinstance(m.get("keys"), str):
-        return clean_mapping({**parse_combo(m["keys"]), "text": m.get("text")})
-    return clean_mapping(m)
+    if not isinstance(m, dict):
+        return clean_mapping(m)
+    m = dict(m)
+    for where in ("before", "after"):
+        items = [m[where]] if isinstance(m.get(where), str) else m.get(where)  # an AI may write a single combo without a list
+        m[where] = [parse_combo(c) if isinstance(c, str) else c for c in items] if isinstance(items, list) else items
+    return clean_mapping({**m, **parse_combo(m["keys"])} if isinstance(m.get("keys"), str) else m)
 
-def keypack_entry(m):
-    """How a shortcut is written into a keypack: the readable "keys" form whenever it reads back as the same keys."""
+def readable_combo(m):
+    """'Ctrl+Alt+E' if that reads back as the same keys, else None."""
     keys = combo_label(m).replace(" + ", "+")
     try:
-        if combo_id(parse_combo(keys)) == combo_id(m):
-            return {"keys": keys, "text": m["text"]}
+        return keys if combo_id(parse_combo(keys)) == combo_id(m) else None
     except ValueError:
-        pass
-    return m
+        return None
+
+def keypack_entry(m):
+    """How a shortcut is written into a keypack: readable combos wherever they read back as the same keys."""
+    keys = readable_combo(m)
+    out = {"keys": keys} if keys else {n: m[n] for n in ("mods", "vk", "key")}
+    if m["text"]:
+        out["text"] = m["text"]
+    return {**out, **{where: [readable_combo(c) or c for c in m[where]] for where in ("before", "after") if m.get(where)}}
 
 def parse_keypack(raw, fallback_name="Keypack"):
     """Keypack text to {"name", "mappings"}. Lenient about text around the JSON (AI replies often add some),
@@ -1152,7 +1291,7 @@ def parse_keypack(raw, fallback_name="Keypack"):
     if not (isinstance(data, dict) and data.get("format") == "kemper-keypack" and isinstance(data.get("mappings"), list)):
         raise ValueError("This isn't a Kemper keypack.")
     version = data.get("version", 1)
-    if not isinstance(version, int) or version > 1:
+    if not isinstance(version, int) or version > 2:
         raise ValueError("This keypack was made by a newer Kemper. Update Kemper to open it.")
     if len(data["mappings"]) > KEYPACK_MAX_ITEMS:
         raise ValueError(f"This keypack has more than {KEYPACK_MAX_ITEMS} shortcuts.")
@@ -1188,7 +1327,7 @@ def write_keypack(path, name, mappings):
     mappings = clean_mappings(mappings)
     if not mappings:
         raise ValueError("Add at least one shortcut first.")
-    data = {"format": "kemper-keypack", "version": 1, "name": name, "made_with": f"Kemper {VERSION}",
+    data = {"format": "kemper-keypack", "version": 2 if any(presses(m) for m in mappings) else 1, "name": name, "made_with": f"Kemper {VERSION}",
             "mappings": [keypack_entry(m) for m in mappings]}
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
@@ -1214,21 +1353,23 @@ def keypack_preview(pack, cfg):
     items = []
     for m in pack:
         cid, label, old = combo_id(m), display_label(m), mine.get(combo_id(m))
-        if old and old["text"] == m["text"]:
+        if old and describe(old) == describe(m):
             issue, level = "Already in your Kemper", "same"
         elif ids.count(cid) > 1:
             issue, level = "Used twice in this keypack", "bad"
         elif old:
-            issue, level = f"Same keys as your {one_line(old['text'])[:24]}", "bad"
+            issue, level = f"Same keys as your {describe(old, display_label)[:24]}", "bad"
         elif picker["enabled"] and cid == combo_id(picker):
             issue, level = "Same keys as your quick picker", "bad"
         elif set(m["mods"]) <= {"Shift"}:
             issue, level = "Replaces normal typing of this key", "warn"
         elif takes_common_keys(m):
             issue, level = f"Replaces {label} in every app", "warn"
+        elif presses(m):  # worth a look before accepting it from a stranger: keys can do anything you can
+            issue, level = "Presses keys", "warn"
         else:
             issue, level = "", ""
-        items.append({**m, "label": label, "issue": issue, "level": level})
+        items.append({**m, "label": label, "shows": describe(m, display_label), "issue": issue, "level": level})
     return items
 
 def hotkey_flags(m):
@@ -1285,6 +1426,7 @@ class Api:
         self._pending_keypack = None  # a .kmppck waiting for the import question
         self._quitting = False
         self._notice = ""
+        self._update = None  # a newer release, once found
         self._on_fire, self._on_reload = on_fire, on_reload
         self._done = threading.Event()
         self._start()
@@ -1317,11 +1459,52 @@ class Api:
             self._on_reload()
 
     def state(self):
-        return {**self._cfg, "startup": startup_enabled(), "desktop": desktop_enabled(), "notice": self._notice,
+        return {**self._cfg, "update": self._update and self._update["version"], "startup": startup_enabled(), "desktop": desktop_enabled(), "notice": self._notice,
                 "os": OS_NAME, "can_desktop": CAN_DESKTOP, "can_keypack_files": CAN_KEYPACK_FILES, "mod_names": MOD_DISPLAY}
 
     def key_name(self, vk):
         return key_name(int(vk))
+
+    def read_combo(self, text):
+        """A combo written by hand, for ones the system catches before the window can record them (Alt+Tab)."""
+        try:
+            return {"ok": True, "combo": parse_combo(str(text))}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
+    # --- updates ---
+    def set_updates(self, on):
+        self._cfg["updates"] = bool(on)
+        save(self._cfg)
+        if on:
+            threading.Thread(target=self._check_update, daemon=True).start()
+
+    def _check_update(self):
+        if not self._cfg["updates"]:
+            return
+        self._update = safely(newer_release)  # offline is fine; it looks again tomorrow
+        if self._update and self._window:
+            safely(self._window.evaluate_js, f"showUpdate({json.dumps(self._update['version'])})")
+
+    def _watch_updates(self):
+        while True:
+            self._check_update()
+            time.sleep(24 * 3600)
+
+    def install_update(self):
+        if self._editor_dirty:
+            return {"ok": False, "error": "Export your keypack or close the Keypack Editor first."}
+        try:
+            install_update(self._update)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "error": f"Kemper couldn't update: {e}"}
+        threading.Timer(0.3, self._restart).start()  # after this answer has reached the page
+        return {"ok": True}
+
+    def _restart(self, hidden=False):
+        if self._window:
+            start_gui_process(restarted=True, hidden=hidden)
+            self.quit()
 
     def capture(self, on):
         # Hotkeys are paused while recording so pressing an existing combo doesn't type its text.
@@ -1457,7 +1640,7 @@ class Api:
         return {"ok": True, "name": pack["name"], "items": pack["mappings"]}
 
     def my_mappings(self):
-        return [{**m, "label": display_label(m)} for m in self._cfg["mappings"]]
+        return [{**m, "label": display_label(m), "shows": describe(m, display_label)} for m in self._cfg["mappings"]]
 
     def default_folder(self):
         return documents_folder()
@@ -1520,7 +1703,7 @@ class Api:
         return a == "dark" or (a == "system" and os_is_dark())
 
     def picker_items(self):
-        return {"items": [{"i": i, "text": m["text"], "label": display_label(m)} for i, m in enumerate(self._cfg["mappings"])],
+        return {"items": [{"i": i, "text": describe(m, display_label), "label": display_label(m)} for i, m in enumerate(self._cfg["mappings"])],
                 "dark": self._dark()}
 
     def close_picker(self, refocus=False):
@@ -1537,9 +1720,8 @@ class Api:
             return
         self.close_picker(True)
         time.sleep(0.15)  # let the target app take focus before typing into it
-        type_text(maps[i]["text"])
-        if self._on_fire:
-            self._on_fire(maps[i])
+        listener = self._listener
+        listener.play_soon(maps[i]) if listener else safely(play, maps[i])  # deactivated: no hotkeys to keep clear of
 
     def _on_picker_closing(self):
         if self._quitting:
@@ -1581,6 +1763,8 @@ def serve(srv, api):
                 api.quit()
             elif cmd == b"reload":
                 api._reload()
+            elif cmd == b"restart":
+                api._restart(hidden=True)
             elif cmd in (b"show", b"") and api._window:
                 api._window.show()
                 api._window.restore()
@@ -1633,9 +1817,45 @@ def parse_combo(text):
         if needs_modifier:  # the character itself needs Shift (or AltGr) on this keyboard layout
             raise ValueError(f"'{key}' isn't a key of its own on your keyboard. Write the key it's on, e.g. Shift+{key_name(vk)}.")
     else:
-        raise ValueError(f"Unknown key '{key}'. Run --help to see the key names.")
+        raise ValueError(f"Unknown key '{key}'. Use a letter, a digit, F1-F24, or a name like Enter, Tab, Space, Left or PageUp.")
     order = [n for n, _, _ in MODS]
     return {"mods": sorted(mods, key=order.index), "vk": vk, "key": key_name(vk)}
+
+# ---------- updates: the latest GitHub release replaces this file ----------
+def version_numbers(v):
+    return tuple(int(n) for n in re.findall(r"\d+", v)[:3])
+
+def fetch(url, limit):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Kemper"}), timeout=15) as r:
+        return r.read(limit)
+
+def newer_release():
+    """The latest release if it's newer than this Kemper, as {"version", "url", "digest"}, else None. Raises when offline."""
+    rel = json.loads(fetch(RELEASE_API, 2_000_000))
+    asset = next((a for a in rel["assets"] if a["name"] == "kemper.pyw"), None)
+    if asset and version_numbers(rel["tag_name"]) > version_numbers(VERSION):
+        return {"version": rel["tag_name"].lstrip("v"), "url": asset["browser_download_url"], "digest": asset.get("digest")}
+
+def install_update(rel):
+    """Download a release, check it, and put it in this file's place. Raises OSError or ValueError, changing nothing."""
+    me = os.path.abspath(__file__)
+    if os.path.exists(os.path.join(os.path.dirname(me), ".git")):
+        raise ValueError("this copy is in a git repository, so update it with git pull.")
+    code = fetch(rel["url"], 20_000_000)
+    if rel["digest"] != "sha256:" + hashlib.sha256(code).hexdigest():
+        raise ValueError("the download doesn't match the release. Try again later.")
+    if f'\nVERSION = "{rel["version"]}"'.encode() not in code.replace(b"\r\n", b"\n"):
+        raise ValueError("the release isn't what it says it is.")
+    try:
+        compile(code, me, "exec")
+    except SyntaxError:
+        raise ValueError("the new version needs a newer Python.") from None
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    shutil.copyfile(me, os.path.join(os.path.dirname(CONFIG), "kemper-previous.pyw"))  # a way back
+    with open(me + ".new", "wb") as f:
+        f.write(code)
+    shutil.copymode(me, me + ".new")
+    os.replace(me + ".new", me)
 
 # ---------- CLI ----------
 EXAMPLES = """\
@@ -1651,6 +1871,8 @@ examples:
   python kemper.pyw --cli                     run in this terminal, no window
   python kemper.pyw --add "Alt+2" "²"         Alt+2 types ²
   python kemper.pyw --add "Alt+Shift+2" "₂"   Alt+Shift+2 types ₂
+  python kemper.pyw --add "Alt+3" --after "Ctrl+K"                 Alt+3 presses Ctrl+K
+  python kemper.pyw --add "Alt+4" "Done" --after Enter "Ctrl+S"    types Done, then presses Enter and Ctrl+S
   python kemper.pyw --remove "Alt+2"
   python kemper.pyw --picker "Ctrl+Alt+P"     the quick picker opens with Ctrl+Alt+P
   python kemper.pyw --keys
@@ -1660,12 +1882,12 @@ examples:
 def build_parser():
     p = argparse.ArgumentParser(
         prog="python kemper.pyw", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=EXAMPLES,
-        description="Kemper (Key Mapper): press a key combo, get a character or text typed, in any app.\n"
+        description="Kemper (Key Mapper): press a key combo, get text typed or other combos pressed, in any app.\n"
                     "With no options, Kemper opens its window.")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--cli", action="store_true", help="run in this terminal with no window; logs every shortcut you use (Ctrl+C stops)")
     g.add_argument("--keys", action="store_true", help="list your shortcuts")
-    g.add_argument("--add", nargs=2, metavar=("COMBO", "TEXT"), help='add a shortcut, e.g. --add "Alt+2" "²"')
+    g.add_argument("--add", nargs="+", metavar=("COMBO", "TEXT"), help='add a shortcut, e.g. --add "Alt+2" "²"')
     g.add_argument("--remove", metavar="COMBO", help='remove a shortcut, e.g. --remove "Alt+2"')
     g.add_argument("--picker", metavar="COMBO|on|off", help='set the quick picker\'s combo, e.g. --picker "Ctrl+Alt+K", or turn it on/off')
     g.add_argument("--activate", action="store_true", help="turn shortcuts on")
@@ -1683,7 +1905,10 @@ def build_parser():
     g.add_argument("--ai-instructions", action="store_true",
                    help="print instructions that let an AI chat (ChatGPT, Claude, …) write keypacks for you")
     g.add_argument("--keypack", metavar="FILE", help="open a keypack (.kmppck) and ask whether to import it, like double-clicking one")
+    g.add_argument("--update", action="store_true", help="install the latest version of Kemper")
     g.add_argument("--hidden", action="store_true", help="open with the window hidden (used when you sign in)")
+    p.add_argument("--before", nargs="+", metavar="COMBO", help="with --add: key combos to press before the text")
+    p.add_argument("--after", nargs="+", metavar="COMBO", help='with --add: key combos to press after the text, or instead of it')
     p.add_argument("-y", "--yes", action="store_true", help="don't ask for confirmation (for --uninstall)")
     p.add_argument("-v", "--version", action="version", version=f"Kemper {VERSION}")
     return p
@@ -1723,17 +1948,17 @@ def cmd_keys():
     width = max(len(combo_label(m)) for m in maps)
     for m in maps:
         flag = "   ✗ same keys as another shortcut" if combo_id(m) in dup else ""
-        print(f"  {combo_label(m):<{width}}  →  {one_line(m['text'])}{flag}")
+        print(f"  {combo_label(m):<{width}}  →  {describe(m)}{flag}")
     print(f"\n{len(maps)} shortcut(s), {'active' if cfg['active'] else 'deactivated'}. {picker_line(cfg)}")
 
-def cmd_add(combo, text):
+def cmd_add(combo, text="", *extra, before=None, after=None):
+    if extra:
+        fail('Quote the text, e.g. --add "Alt+2" "two words"')
     try:
-        m = parse_combo(combo)
+        m = clean_mapping({**parse_combo(combo), "text": text, "before": [parse_combo(c) for c in before or []],
+                           "after": [parse_combo(c) for c in after or []]})
     except ValueError as e:
         fail(e)
-    if not text:
-        fail("The text can't be empty.")
-    m["text"] = text
 
     def change(cfg):
         p = cfg["picker"]
@@ -1742,11 +1967,11 @@ def cmd_add(combo, text):
                  f'python kemper.pyw --picker "Ctrl+Alt+P"')
         for old in cfg["mappings"]:
             if combo_id(old) == combo_id(m):
-                fail(f"{combo_label(m)} already types {one_line(old['text'])}. "
+                fail(f"{combo_label(m)} already types {describe(old)}. "
                      f'Remove it first:  python kemper.pyw --remove "{combo}"')
         cfg["mappings"].append(m)
     change_config(change)
-    print(f"Added {combo_label(m)}  →  {one_line(text)}")
+    print(f"Added {combo_label(m)}  →  {describe(m)}")
 
 def cmd_remove(combo):
     try:
@@ -1882,7 +2107,7 @@ def run_cli():
         fail("Kemper is already running. Stop it first with:  python kemper.pyw --quit")
 
     def fired(m):
-        print(f"  {time.strftime('%H:%M:%S')}  {combo_label(m)}  →  {one_line(m['text'])}", flush=True)
+        print(f"  {time.strftime('%H:%M:%S')}  {combo_label(m)}  →  {describe(m)}", flush=True)
 
     def reloaded():
         n, on = len(api._cfg["mappings"]), api._cfg["active"]
@@ -1909,16 +2134,30 @@ def run_cli():
     api._stop()
     print("Kemper stopped.")
 
-def start_gui_process():
+def start_gui_process(restarted=False, hidden=False):
     quiet = {} if IS_WIN else {"start_new_session": True, "stdin": subprocess.DEVNULL,
                                    "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    subprocess.Popen([pythonw(), os.path.abspath(__file__)], close_fds=True, **quiet)
+    env = {**os.environ, "KEMPER_RESTARTED": "1"} if restarted else None
+    subprocess.Popen([pythonw(), os.path.abspath(__file__)] + ["--hidden"] * hidden, close_fds=True, env=env, **quiet)
 
 def cmd_show():
     if send_command(b"show"):
         return
     start_gui_process()
     print("Started Kemper.")
+
+def cmd_update():
+    try:
+        rel = newer_release()
+        if not rel:
+            print(f"Kemper {VERSION} is the latest version.")
+            return
+        print(f"Updating Kemper {VERSION} to {rel['version']}…")
+        install_update(rel)
+    except (OSError, ValueError, KeyError) as e:
+        fail(f"Couldn't update: {e}")
+    print(f"Kemper is now {rel['version']}." + (" The running Kemper is restarting; restart it yourself if it's in --cli mode."
+                                               if send_command(b"restart") else ""))
 
 def cmd_quit():
     print("Kemper stopped." if send_command(b"quit") else "Kemper isn't running.")
@@ -1966,6 +2205,11 @@ def cmd_uninstall(yes):
 
 def run_gui(hidden, keypack=None):
     srv = claim_instance()
+    for _ in range(100 if os.environ.pop("KEMPER_RESTARTED", None) else 0):  # the old version is still closing
+        if srv:
+            break
+        time.sleep(0.1)
+        srv = claim_instance()
     if not srv:  # already running: hand over to it
         safely(allow_foreground)
         send_command(b"keypack\n" + keypack.encode("utf-8") if keypack else b"show")
@@ -2004,6 +2248,7 @@ def run_gui(hidden, keypack=None):
     api._stop()  # restart the hotkeys now that the picker exists, so its combo gets registered
     api._start()
     safely(app_identity)
+    threading.Thread(target=api._watch_updates, daemon=True).start()
     webview.start(icon=icon_path())
 
 def main():
@@ -2011,12 +2256,14 @@ def main():
         if stream:  # None under pythonw
             stream.reconfigure(encoding="utf-8", errors="replace")
     a = build_parser().parse_args()
+    if (a.before or a.after) and not a.add:
+        fail('--before and --after go with --add, e.g. --add "Alt+3" --after "Ctrl+K"')
     if a.cli:
         run_cli()
     elif a.keys:
         cmd_keys()
     elif a.add:
-        cmd_add(*a.add)
+        cmd_add(*a.add, before=a.before, after=a.after)
     elif a.remove:
         cmd_remove(a.remove)
     elif a.picker:
@@ -2033,6 +2280,8 @@ def main():
         cmd_show()
     elif a.quit:
         cmd_quit()
+    elif a.update:
+        cmd_update()
     elif a.autostart:
         cmd_autostart(a.autostart == "on")
     elif a.uninstall:
@@ -2128,6 +2377,21 @@ UI_HTML = r'''<!doctype html>
     padding: 6px 0; user-select: text; -webkit-user-select: text; }
   .text::placeholder { color: var(--sub); }
   .row.bad { background: var(--red-bg); }
+  /* key combos pressed before or after the text */
+  #list .row, #canvas .row { flex-wrap: wrap; }
+  .keysbtn { flex: none; border: 0; border-radius: 8px; background: none; color: var(--sub); font-size: 12.5px; font-weight: 600; padding: 6px 8px; cursor: pointer; }
+  .keysbtn:hover { background: var(--seg); color: var(--blue); }
+  .klines { flex-basis: 100%; display: grid; gap: 6px; padding: 0 0 6px; }
+  .kline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .kline > span:first-child { width: 78px; font-size: 12.5px; color: var(--sub); }
+  .chip { display: inline-flex; align-items: center; background: var(--pill); border-radius: 8px; max-width: 100%; }
+  .chip button { border: 0; background: none; color: var(--pill-text); font-size: 12.5px; font-weight: 600; padding: 6px 4px 6px 10px; border-radius: 8px; cursor: pointer; }
+  .chip .x { color: var(--sub); padding: 6px 9px 6px 5px; }
+  .chip .x:hover { color: var(--red); }
+  .chip.recording { background: var(--blue); animation: pulse 1.2s ease-in-out infinite; }
+  .chip.recording button { color: #fff; padding-right: 10px; }
+  .kadd { border: 0; background: none; color: var(--blue); font-size: 12.5px; font-weight: 600; padding: 6px 7px; border-radius: 8px; cursor: pointer; }
+  .kadd:hover { background: var(--seg); }
   .del { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--red); color: #fff; cursor: pointer;
     display: grid; place-items: center; opacity: .9; transition: opacity .15s ease, transform .1s ease; }
   .del:hover { opacity: 1; }
@@ -2192,10 +2456,12 @@ UI_HTML = r'''<!doctype html>
   .prow.bad { background: var(--red-bg); }
   .prow .pill { width: 150px; height: 30px; line-height: 30px; text-align: center; cursor: default; }
   .ptext { flex: 1; min-width: 0; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ptext.full { white-space: normal; overflow-wrap: anywhere; font-size: 14px; }  /* nothing it presses may hide behind "…" */
   .issue { flex: none; max-width: 42%; font-size: 11.5px; font-weight: 600; text-align: right; }
   .issue.bad { color: var(--red); }
   .issue.warn { color: var(--orange); }
   .issue.same { color: var(--sub); }
+  .sbody > .input { margin: 3px; width: calc(100% - 6px); }  /* room for the focus ring */
   .field { margin-bottom: 14px; }
   .field > span { display: block; font-size: 12px; color: var(--sub); margin: 0 0 6px 2px; text-transform: uppercase; letter-spacing: .3px; }
   .field small { display: block; font-size: 12px; color: var(--sub); margin: 6px 2px 0; }
@@ -2239,6 +2505,14 @@ UI_HTML = r'''<!doctype html>
       <label class="switch"><input type="checkbox" id="desktop" aria-label="Desktop shortcut"><span></span></label>
     </div>
     <div class="row">
+      <div class="label">Check for updates</div>
+      <label class="switch"><input type="checkbox" id="updates" aria-label="Check for updates"><span></span></label>
+    </div>
+    <div class="row" id="updateRow" hidden>
+      <div class="label" id="updateLabel"></div>
+      <button class="btn primary" id="updateBtn">Update</button>
+    </div>
+    <div class="row">
       <div class="label">Appearance</div>
       <div class="seg" id="appearance" role="group" aria-label="Appearance">
         <button data-v="system">System</button><button data-v="light">Light</button><button data-v="dark">Dark</button>
@@ -2261,7 +2535,7 @@ UI_HTML = r'''<!doctype html>
 
   <div class="section-title">Key → Text</div>
   <div class="card" id="list"></div>
-  <div class="section-foot" id="hint">Click a key box, then press the combo, like Alt + 2. Paste or type the text it should produce, like ².</div>
+  <div class="section-foot" id="hint">Click a key box, then press the combo, like Alt + 2. Paste or type the text it should produce, like ². With + Keys it can also press other combos, like Ctrl + S.</div>
 
   <div class="section-title">Keypacks</div>
   <div class="card">
@@ -2306,7 +2580,7 @@ function render() {
     pill.onclick = e => { e.stopPropagation(); recording === null ? startRecording(i) : stopRecording(null); };
     const text = document.createElement("input");
     text.className = "text";
-    text.placeholder = "Text to type";
+    text.placeholder = presses(r) ? "Text to type (optional)" : "Text to type";
     text.value = r.text;
     text.spellcheck = false;
     text.oninput = () => { r.text = text.value; validate(); };
@@ -2315,7 +2589,9 @@ function render() {
     del.title = "Delete shortcut";
     del.setAttribute("aria-label", "Delete shortcut");
     del.onclick = () => { if (recording === null) { rows.splice(i, 1); render(); } };
-    row.append(pill, text, del);
+    row.append(pill, text);
+    keyLines(row, r, i);
+    text.after(...row.querySelectorAll(".keysbtn"), del);
     list.append(row);
   });
   const add = document.createElement("button");
@@ -2353,7 +2629,7 @@ function validate() {
   let msg, ok = false, err = false;
   if (recording !== null) msg = "Press the combo now. Esc cancels.";
   else if (dup.size) { msg = "Two or more shortcuts use the same keys. Change the red ones before saving."; err = true; }
-  else if (rows.some(r => !r.vk || !r.text)) msg = "Every shortcut needs both keys and text.";
+  else if (rows.some(incomplete)) msg = "Every shortcut needs a combo, and text to type or keys to press.";
   else if (snapshot() === saved && !active) msg = "Kemper is deactivated. Shortcuts won't type anything until you activate it.";
   else if (snapshot() === saved) { msg = notice || "All changes saved. Shortcuts are active."; err = !!notice; }
   else { msg = lastImport || "You have unsaved changes."; ok = true; }
@@ -2367,16 +2643,17 @@ async function startRecording(i) {
   if (recording !== null) return;
   document.activeElement?.blur();
   recording = i;
-  validate();
+  i.where ? render() : validate();
   await api.capture(true);
 }
 async function stopRecording(update) {
   const i = recording;
   recording = null;
-  if (update) Object.assign(i === "picker" ? picker : rows[i], update);
+  if (update) i.where ? setKey(rows[i.i], i.where, i.n, update) : Object.assign(i === "picker" ? picker : rows[i], update);
   await api.capture(false);
-  validate();
+  i.where ? render() : validate();
 }
+const edit = change => { change(); render(); };
 document.addEventListener("keydown", async e => {
   if (sheetOpen) {
     if (e.key === "Escape") { e.preventDefault(); closeSheet(); }
@@ -2418,6 +2695,19 @@ $("#pickerPill").onclick = e => { e.stopPropagation(); recording === null ? star
 $("#pickerOn").onchange = e => { picker.enabled = e.target.checked; validate(); };
 $("#startup").onchange = async e => { e.target.checked = await api.set_startup(e.target.checked); };
 $("#desktop").onchange = async e => { e.target.checked = await api.set_desktop(e.target.checked); };
+$("#updates").onchange = e => { api.set_updates(e.target.checked); if (!e.target.checked) showUpdate(null); };
+function showUpdate(version) {  // Kemper calls this when it finds a newer release
+  $("#updateRow").hidden = !version;
+  $("#updateLabel").textContent = `Kemper ${version} is ready`;
+}
+$("#updateBtn").onclick = async e => {
+  const status = (msg, err) => { $("#status").textContent = msg; $("#status").classList.toggle("err", !!err); };
+  if (snapshot() !== saved) return status("Save your changes before updating.", true);
+  e.target.disabled = true;
+  status("Updating. Kemper closes and opens again by itself.");
+  const res = await api.install_update();
+  if (!res.ok) { status(res.error, true); e.target.disabled = false; }
+};
 $("#quit").onclick = () => api.quit();
 function showActive() {
   document.body.classList.toggle("off", !active);
@@ -2453,6 +2743,8 @@ async function refresh() {
   appearance = s.appearance;
   $("#startup").checked = s.startup;
   $("#desktop").checked = s.desktop;
+  $("#updates").checked = s.updates;
+  showUpdate(s.updates ? s.update : null);
   MODN = s.mod_names || {};
   $("#desktopRow").hidden = !s.can_desktop;
   $("#startupLabel").textContent = s.os === "Windows" ? "Start with Windows" : "Start at login";
@@ -2495,7 +2787,7 @@ async function openKeypack(path) {
   const list = el("div", "plist");
   r.items.forEach(it => {
     const row = el("div", "prow" + (it.level === "bad" ? " bad" : ""));
-    row.append(el("div", "pill" + (it.level === "bad" ? " bad" : ""), it.label), el("div", "ptext", it.text.replace(/\r?\n/g, " ⏎ ")));
+    row.append(el("div", "pill" + (it.level === "bad" ? " bad" : ""), it.label), el("div", "ptext" + (presses(it) ? " full" : ""), it.shows));
     if (it.issue) row.append(el("div", "issue " + it.level, it.issue));
     list.append(row);
   });
@@ -2503,10 +2795,12 @@ async function openKeypack(path) {
   if (!r.items.length) note = "This keypack is empty.";
   else if (!fresh) note = "Everything in this keypack is already in your Kemper.";
   else if (bad) { note = `${bad} conflict${bad > 1 ? "s" : ""}. You can import, but Kemper won't save until you change the red ones.`; cls += " err"; }
-  else if (warn) { note = "No conflicts, but the orange ones take over keys you may use a lot."; cls += " warn"; }
+  else if (warn) { note = r.items.some(presses)
+    ? "Check the orange ones before you import. Keys in brackets are pressed for you, and they can do anything you can."
+    : "No conflicts, but the orange ones take over keys you may use a lot."; cls += " warn"; }
   else note = "No conflicts.";
   const go = button(fresh ? `Import ${fresh}` : "Import", "primary", () => {
-    r.items.filter(i => i.level !== "same").forEach(i => rows.push({ mods: i.mods, vk: i.vk, key: i.key, text: i.text }));
+    r.items.filter(i => i.level !== "same").forEach(i => rows.push(plain(i)));
     lastImport = `Imported ${fresh} shortcut${fresh > 1 ? "s" : ""} from “${r.name}”. Save to keep them.`;
     closeSheet();
     render();
@@ -2650,12 +2944,12 @@ window.addEventListener("pywebviewready", () => { api = window.pywebview.api; })
 # ---------- instructions that teach an AI chat to write keypacks (also in docs/AI_INSTRUCTIONS.md) ----------
 AI_INSTRUCTIONS = r'''# Instructions: create a Kemper keypack
 
-You are helping someone make a keypack for Kemper, an app for Windows, macOS and Linux that types a character or some text whenever a key combination is pressed (for example, Alt+2 types ²). A keypack is a JSON file with the extension .kmppck that holds a named set of these shortcuts. After these instructions, the person will tell you what they want; build the keypack from that.
+You are helping someone make a keypack for Kemper, an app for Windows, macOS and Linux that types some text, presses other key combinations, or both, whenever a key combination is pressed (for example, Alt+2 types ², and Alt+3 presses Ctrl+K). A keypack is a JSON file with the extension .kmppck that holds a named set of these shortcuts. After these instructions, the person will tell you what they want; build the keypack from that.
 
 ## Your reply
 
 1. Put the complete keypack in a single ```json code block. Inside the block, write only the JSON, with no comments.
-2. Below the block, add a short table of the combos and what each one types, so the person knows which keys to press.
+2. Below the block, add a short table of the combos and what each one types or presses, so the person knows which keys to press.
 3. If the request is too vague to choose good shortcuts, ask one short question first. Otherwise, make sensible choices yourself.
 
 ## The format
@@ -2671,9 +2965,9 @@ You are helping someone make a keypack for Kemper, an app for Windows, macOS and
 }
 ```
 
-- "format" must be exactly "kemper-keypack", and "version" must be 1.
+- "format" must be exactly "kemper-keypack", and "version" must be 1, or 2 when any shortcut uses "before" or "after".
 - "name" is what people see when they import the keypack: 1 to 100 characters.
-- "mappings" is the list of shortcuts, from 1 to 1000 of them. Each one has exactly two fields, "keys" and "text".
+- "mappings" is the list of shortcuts, from 1 to 1000 of them. Each one has "keys", plus "text", "before" or "after", in any mix. A shortcut needs at least one of those three, and most need only "text".
 
 ## "keys": the key combination
 
@@ -2702,6 +2996,21 @@ You are helping someone make a keypack for Kemper, an app for Windows, macOS and
 
 - Any Unicode text from 1 to 10,000 characters: a symbol, an emoji, a word or whole sentences.
 - Write a line break as \n (Kemper presses Enter there). Escape " and \ the way JSON requires.
+
+## "before" and "after": key combinations to press (optional)
+
+- Use them only when the person asks for keys to be pressed. Leave them out otherwise.
+- Each is a list of combinations, written like "keys" and pressed in order: "after": ["Ctrl+Shift+S"]. The list can be as long as needed.
+- "before" is pressed before the text is typed, and "after" once it has been typed.
+- To press keys without typing anything, leave out "text" and use "after".
+- Here any combination is fine, including Ctrl+S, Enter, Tab and Alt+Tab, because these keys are sent to the app instead of being taken over.
+- Press only what the person asked for. Never add combinations that run programs, delete things or send messages on your own initiative.
+
+```json
+{ "keys": "Alt+2", "text": "²", "after": ["Ctrl+Shift+S"] },
+{ "keys": "Alt+3", "after": ["Ctrl+K"] },
+{ "keys": "Ctrl+Alt+M", "before": ["Ctrl+A"], "text": "All done", "after": ["Tab", "Enter"] }
+```
 
 ## What the person does with your reply
 
@@ -2772,6 +3081,75 @@ function closeSheet() {
   setTimeout(() => { if (!sheetOpen) o.hidden = true; }, 220);
 }
 document.getElementById("overlay").addEventListener("mousedown", e => { if (e.target.id === "overlay") closeSheet(); });
+
+// ---------- key combos a shortcut presses before or after its text: optional, and as many as you like ----------
+// The page provides rows, recording, label(), startRecording(), stopRecording(), render() and edit(change).
+// While one is being recorded, `recording` is { i, where, n } instead of a row's number.
+const presses = r => !!(r.before?.length || r.after?.length);
+const incomplete = r => !r.vk || !(r.text || presses(r));
+const plain = m => ({ mods: m.mods, vk: m.vk, key: m.key, text: m.text, ...(m.before && { before: m.before }), ...(m.after && { after: m.after }) });
+const does = m => JSON.stringify([id(m), m.text, (m.before || []).map(id), (m.after || []).map(id)]);
+const opened = new WeakSet();  // rows whose key lines were opened but have no keys yet
+function setKey(r, where, n, combo) {  // no combo: remove it
+  const list = [...(r[where] || [])];
+  list.splice(n, 1, ...(combo ? [combo] : []));
+  if (list.length) r[where] = list; else delete r[where];  // an empty list would count as a change
+  opened.add(r);
+}
+function keyLines(row, r, i) {
+  if (!presses(r) && !opened.has(r)) {
+    const b = el("button", "keysbtn", "+ Keys");
+    b.title = "Press key combos before or after the text, or instead of it";
+    b.onclick = e => { e.stopPropagation(); if (recording !== null) return; opened.add(r); render(); };
+    return row.append(b);
+  }
+  const lines = el("div", "klines");
+  for (const [where, title] of [["before", "Press first"], ["after", "Then press"]]) {
+    const line = el("div", "kline"), list = r[where] || [];
+    line.append(el("span", "", title));
+    const rec = n => recording?.i === i && recording.where === where && recording.n === n;
+    const record = n => e => { e.stopPropagation(); recording === null ? startRecording({ i, where, n }) : stopRecording(null); };
+    for (let n = 0; n < list.length + (rec(list.length) ? 1 : 0); n++) {
+      const chip = el("span", "chip" + (rec(n) ? " recording" : "")), b = el("button", "", rec(n) ? "Press keys…" : label(list[n]));
+      b.title = "Click to change";
+      b.onclick = record(n);
+      chip.append(b);
+      if (!rec(n)) {
+        const x = el("button", "x", "✕");
+        x.setAttribute("aria-label", "Remove " + label(list[n]));
+        x.onclick = e => { e.stopPropagation(); if (recording === null) edit(() => setKey(r, where, n)); };
+        chip.append(x);
+      }
+      line.append(chip);
+    }
+    const add = el("button", "kadd", "+ Record"), write = el("button", "kadd", "Write…");
+    add.title = "Press the keys to add them";
+    add.setAttribute("aria-label", title + ": record keys");
+    add.onclick = record(list.length);
+    write.title = "For keys your system catches first, like Alt + Tab";
+    write.setAttribute("aria-label", title + ": write keys");
+    write.onclick = e => { e.stopPropagation(); if (recording === null) writeKey(r, where, list.length); };
+    line.append(add, write);
+    lines.append(line);
+  }
+  row.append(lines);
+}
+function writeKey(r, where, n) {
+  const input = el("input", "input"), note = el("div", "note");
+  input.placeholder = "Alt+Tab";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", "Key combo");
+  const add = button("Add", "primary", async () => {
+    const res = await api.read_combo(input.value);
+    if (!res.ok) { note.textContent = res.error; note.className = "note err"; return; }
+    closeSheet();
+    edit(() => setKey(r, where, n, res.combo));
+  });
+  input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add.click(); } };
+  openSheet("Write a key combo", "For keys your system catches before Kemper can record them. Join them with +, like Win+R or Ctrl+Shift+Esc.",
+            input, [note, button("Cancel", "", closeSheet), add]);
+  input.focus();
+}
 '''
 
 # ---------- the Keypack Editor's page (styles come from the main window's page) ----------
@@ -2851,7 +3229,6 @@ const id = r => [...r.mods].sort().join("+") + "|" + r.vk;
 let MODN = {};  // Kemper's modifier names in this system's words: Cmd and Option on a Mac, Super on Linux
 const label = r => [...r.mods].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map(m => MODN[m] || m).concat(r.key).join(" + ");
 const snap = () => JSON.stringify({ name, rows });
-const plain = m => ({ mods: m.mods, vk: m.vk, key: m.key, text: m.text });
 
 // ---------- undo / redo: each change first stores the state before it (last 50 kept) ----------
 // Typing in one text field counts as one step until you pause for 1.5 s or move elsewhere.
@@ -2907,12 +3284,13 @@ function render() {
       const pill = el("button", "pill");
       pill.onclick = e => { e.stopPropagation(); select(i); recording === null ? startRecording(i) : stopRecording(null); };
       const text = el("input", "text");
-      text.placeholder = "Text to type";
+      text.placeholder = presses(r) ? "Text to type (optional)" : "Text to type";
       text.value = r.text;
       text.spellcheck = false;
       text.onfocus = () => select(i);
       text.oninput = () => { remember("text" + i); r.text = text.value; changed(); };
       row.append(pill, text);
+      keyLines(row, r, i);
       card.append(row);
     });
     c.append(card);
@@ -2934,12 +3312,12 @@ function changed() {
     pill.textContent = recording === i ? "Press keys…" : r.vk ? label(r) : "Set keys";
     pill.title = recording === i ? "Press a key combo · Esc to cancel" : "Click to change";
   });
-  const busy = recording !== null, incomplete = rows.some(r => !r.vk || !r.text), dirty = snap() !== saved;
+  const busy = recording !== null, unfinished = rows.some(incomplete), dirty = snap() !== saved;
   let msg, err = false;
   if (busy) msg = "Press the combo now. Esc cancels.";
   else if (!rows.length) msg = "Add shortcuts, then export the keypack to share it.";
   else if (dup.size) { msg = "Two shortcuts use the same keys. Change the red ones before exporting."; err = true; }
-  else if (incomplete) msg = "Every shortcut needs both keys and text.";
+  else if (unfinished) msg = "Every shortcut needs a combo, and text to type or keys to press.";
   else msg = `${rows.length} shortcut${rows.length === 1 ? "" : "s"}` + (dirty ? " · not exported yet" : " · exported");
   $("#status").textContent = msg;
   $("#status").classList.toggle("err", err);
@@ -2947,7 +3325,7 @@ function changed() {
   $("#redoBtn").disabled = !redo.length || busy;
   $("#removeBtn").disabled = sel < 0 || busy;
   $("#addBtn").disabled = $("#importBtn").disabled = $("#aiBtn").disabled = busy;
-  $("#exportBtn").disabled = busy || !rows.length || !!dup.size || incomplete;
+  $("#exportBtn").disabled = busy || !rows.length || !!dup.size || unfinished;
   if (dirty !== dirtySent && api) { dirtySent = dirty; api.set_editor_dirty(dirty); }
 }
 function addRow() {
@@ -2972,16 +3350,17 @@ async function startRecording(i) {
   if (recording !== null) return;
   document.activeElement?.blur();
   recording = i;
-  changed();
+  i.where ? render() : changed();
   await api.capture(true);
 }
 async function stopRecording(update) {
   const i = recording;
   recording = null;
-  if (update) { remember(); Object.assign(rows[i], update); }
+  if (update) { remember(); i.where ? setKey(rows[i.i], i.where, i.n, update) : Object.assign(rows[i], update); }
   await api.capture(false);
-  changed();
+  i.where ? render() : changed();
 }
+const edit = change => { remember(); change(); render(); };
 document.addEventListener("keydown", async e => {
   if (sheetOpen) {
     if (e.key === "Escape") { e.preventDefault(); closeSheet(); }
@@ -3017,8 +3396,8 @@ window.addEventListener("blur", () => { if (recording !== null) stopRecording(nu
 async function importSheet() {
   const mine = await api.my_mappings();
   if (!mine.length) return openSheet("Import from Kemper", "", el("p", "", "You don't have any shortcuts in Kemper yet."), [button("OK", "primary", closeSheet)]);
-  const have = new Set(rows.map(r => id(r) + "\u0000" + r.text));
-  const selectable = mine.map((m, i) => i).filter(i => !have.has(id(mine[i]) + "\u0000" + mine[i].text));
+  const have = new Set(rows.map(does));
+  const selectable = mine.map((m, i) => i).filter(i => !have.has(does(mine[i])));
   const chosen = new Set();
   const grid = el("div", "gallery"), count = el("span"), all = el("button", "link2");
   const add = button("Add", "primary", () => {
@@ -3045,8 +3424,8 @@ async function importSheet() {
   mine.forEach((m, i) => {
     const t = el("button", "tile"), inPack = !selectable.includes(i);
     t.disabled = inPack;
-    t.title = inPack ? "Already in this keypack" : m.text;
-    t.append(el("span", "chk"), el("div", "g" + ([...m.text].length > 3 ? " long" : ""), m.text.replace(/\r?\n/g, " ⏎ ")),
+    t.title = inPack ? "Already in this keypack" : m.shows;
+    t.append(el("span", "chk"), el("div", "g" + ([...m.shows].length > 3 ? " long" : ""), m.shows),
              el("div", "c", inPack ? "In keypack" : m.label));
     t.onclick = () => { chosen.has(i) ? chosen.delete(i) : chosen.add(i); update(); };
     grid.append(t);

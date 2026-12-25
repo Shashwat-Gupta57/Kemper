@@ -76,7 +76,7 @@ def bad_file(content, expect):
 
 bad_file("not json", "isn't a Kemper keypack")
 bad_file('{"mappings": []}', "isn't a Kemper keypack")
-bad_file('{"format": "kemper-keypack", "version": 2, "mappings": []}', "newer Kemper")
+bad_file('{"format": "kemper-keypack", "version": 3, "mappings": []}', "newer Kemper")
 bad_file('{"format": "kemper-keypack", "version": 1, "mappings": [{"mods": ["Alt"], "vk": 999, "key": "2", "text": "x"}]}', "Shortcut 1")
 bad_file('{"format": "kemper-keypack", "version": 1, "mappings": [{"mods": ["Alt"], "vk": 50, "key": "2", "text": "' + "x" * 10_001 + '"}]}', "Shortcut 1")
 bad_file(" " * (k.KEYPACK_MAX_BYTES + 1), "too big")
@@ -147,6 +147,58 @@ for bad_name in ("", "  ...  ", "CON", "lpt1"):
     except ValueError:
         pass
 
+# --- key combos pressed before or after the text, or instead of it ---
+combo = lambda t: k.parse_combo(t)
+save_as = {**a, "after": [combo("Ctrl+Shift+S")]}
+link = {**combo("Alt+3"), "text": "", "after": [combo("Ctrl+K")]}
+both = {**combo("Alt+4"), "text": "x", "before": [combo("Ctrl+A")], "after": [combo("Tab")] * 500}  # no limit on how many
+assert k.clean_mappings([save_as, link, both]) == [save_as, link, both]
+assert k.clean_mapping({**a, "before": [], "after": None}) == a  # unused lists leave no trace in the settings
+assert "text" in k.clean_mapping({n: v for n, v in link.items() if n != "text"})
+assert k.describe(save_as) == "² [Ctrl + Shift + S]" and k.describe(link) == "[Ctrl + K]"
+for bad in ({**link, "after": []}, {**a, "after": [{"mods": ["Hyper"], "vk": 65, "key": "A"}]}, {**a, "before": ["Ctrl+S"]},
+            {**a, "after": "Ctrl+S"}, {**a, "text": 5, "after": link["after"]}, {**a, "after": [None]}):
+    try:
+        k.clean_mapping(bad)
+        raise AssertionError(f"accepted {bad}")
+    except ValueError:
+        pass
+
+real = {n: getattr(k, n) for n in ("press", "type_text", "wait_for_release")}
+did = []
+k.press, k.type_text, k.wait_for_release = lambda c: did.append(k.combo_label(c)), lambda t: did.append(repr(t)), lambda: did.append("released")
+k.play({**both, "after": both["after"][:2]})
+k.play(link)
+k.play(a)
+assert did == ["released", "Ctrl + A", "'x'", "Tab", "Tab", "released", "Ctrl + K", "released", "'²'"], did
+for n, f in real.items():
+    setattr(k, n, f)
+
+# in keypacks: readable, version 2 only when needed, and always pointed out before importing
+k.write_keypack(pack_path, "Keys", [save_as, link])
+saved_pack = json.load(open(pack_path, encoding="utf-8"))
+assert saved_pack["version"] == 2 and saved_pack["mappings"] == [
+    {"keys": "Alt+2", "text": "²", "after": ["Ctrl+Shift+S"]}, {"keys": "Alt+3", "after": ["Ctrl+K"]}]
+assert k.read_keypack(pack_path)["mappings"] == [save_as, link]
+k.write_keypack(pack_path, "Text", [a])
+assert json.load(open(pack_path, encoding="utf-8"))["version"] == 1  # still opens in older Kempers
+odd = {**a, "after": [{"mods": [], "vk": 0x6B, "key": "Num +"}]}  # a key with no readable name keeps its exact form
+k.write_keypack(pack_path, "Odd", [odd])
+assert k.read_keypack(pack_path)["mappings"] == [odd]
+by_ai = k.parse_keypack('{"format": "kemper-keypack", "version": 2, "mappings": [{"keys": "Alt+3", "after": "Ctrl+K"}]}')
+assert by_ai["mappings"] == [link]  # a single combo without its list
+for text, expect in (('{"keys": "Alt+3"}', "text to type or keys"), ('{"keys": "Alt+3", "after": ["Ctrl+Banana"]}', "Banana")):
+    try:
+        k.parse_keypack('{"format": "kemper-keypack", "version": 2, "mappings": [' + text + "]}")
+        raise AssertionError(f"parsed {text}")
+    except ValueError as e:
+        assert expect in str(e) and "Shortcut 1" in str(e), str(e)
+seen = k.keypack_preview([save_as, link, a], {"mappings": [save_as], "picker": picker})
+assert [i["level"] for i in seen] == ["same", "warn", "bad"], seen  # plain Alt+2 → ² isn't the same as one that also saves
+assert "[" in seen[1]["shows"] and seen[1]["issue"] == "Presses keys"
+snippet = k.AI_INSTRUCTIONS.split("## \"before\" and \"after\"")[1].split("```json")[1].split("```")[0]
+assert len(k.parse_keypack('{"format": "kemper-keypack", "version": 2, "mappings": [' + snippet + "]}")["mappings"]) == 3
+
 # --- combos typed as text ---
 p = k.parse_combo
 assert p("alt+shift+2") == {"mods": ["Alt", "Shift"], "vk": 0x32, "key": "2"}
@@ -174,9 +226,11 @@ for name in sorted(os.listdir(market)):
     assert isinstance(raw.get("description"), str) and raw["description"].strip(), f"{name}: needs a description"
     assert f"({name})" in listing, f"{name} isn't listed in marketplace/README.md"
     assert all("keys" in m for m in raw["mappings"]), f"{name}: write every combo as \"keys\" (the site reads them)"
+    assert all(isinstance(c, str) for m in raw["mappings"] for c in [*m.get("before", []), *m.get("after", [])]), f"{name}: write combos as text"
     for m in k.read_keypack(os.path.join(market, name))["mappings"]:
         assert "Ctrl" in m["mods"] or "Alt" in m["mods"], f"{name}: {k.combo_label(m)} needs Ctrl or Alt"
         assert not k.takes_common_keys(m), f"{name}: {k.combo_label(m)} takes over a common shortcut"
+        assert not any("Win" in c["mods"] for c in k.presses(m)), f"{name}: {k.combo_label(m)} may not press Win combos"
         assert k.combo_id(m) != k.combo_id(k.DEFAULT_PICKER), f"{name}: {k.combo_label(m)} is the quick picker's combo"
         assert not (m["mods"] == ["Ctrl", "Shift"] and m["key"].isdigit()), f"{name}: Windows keeps Ctrl+Shift+digits"
         everything.append({**m, "pack": name})
@@ -223,6 +277,71 @@ code, out = cli("--picker", "ctrl+alt+k")  # now clashes with that shortcut
 assert code == 1 and "quick picker" in out, out
 code, out = cli("--picker", "off")
 assert code == 0 and "Quick picker: off" in out and "Quick picker: off" in cli("--keys")[1], out
+code, out = cli("--add", "Alt+3", "--after", "Ctrl+K", "Enter")
+assert code == 0 and "Alt + 3  →  [Ctrl + K] [Enter]" in out, out
+code, out = cli("--add", "Alt+2", "²", "--before", "Ctrl+A", "--after", "Ctrl+Shift+S")
+assert code == 0 and "[Ctrl + A] ² [Ctrl + Shift + S]" in out, out
+for args, expect in ((["--add", "Alt+5"], "text to type or keys"), (["--add", "Alt+5", "two", "words"], "Quote the text"),
+                     (["--add", "Alt+5", "x", "--after", "Ctrl+Nope"], "Nope"), (["--keys", "--after", "Tab"], "go with --add")):
+    code, out = cli(*args)
+    assert code == 1 and expect in out, out
+
+# --- updates: a real --update against a local "GitHub" ---
+import hashlib, http.server, shutil, threading
+release, served = {}, {}
+
+class GitHub(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps(release).encode() if self.path == "/latest" else served.get(self.path, b"")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), GitHub)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{server.server_port}"
+source = open(PROGRAM, encoding="utf-8").read().replace(k.RELEASE_API, url + "/latest")
+installed = os.path.join(tempfile.mkdtemp(), "kemper.pyw")
+
+def offer(version, code, digest=None):
+    served["/kemper.pyw"] = code
+    release.update(tag_name=f"v{version}", assets=[{"name": "kemper.pyw", "browser_download_url": url + "/kemper.pyw",
+                                                    "digest": digest or "sha256:" + hashlib.sha256(code).hexdigest()}])
+
+def update():
+    with open(installed, "w", encoding="utf-8", newline="") as f:
+        f.write(source)
+    r = subprocess.run([sys.executable, installed, "--update"], env=env, capture_output=True, text=True, encoding="utf-8")
+    return r.returncode, r.stdout + r.stderr, open(installed, encoding="utf-8", newline="").read()
+
+new = source.replace(f'VERSION = "{k.VERSION}"', 'VERSION = "99.0.0"')
+offer(k.VERSION, source.encode())
+code, out, now = update()
+assert code == 0 and "is the latest version" in out and now == source, out
+offer("1.0.0", new.encode())
+assert update()[2] == source  # never goes backwards
+offer("99.0.0", new.encode())
+code, out, now = update()
+assert code == 0 and "Kemper is now 99.0.0" in out and now == new, out
+assert open(os.path.join(env["KEMPER_HOME"], "kemper-previous.pyw"), encoding="utf-8", newline="").read() == source
+out = subprocess.run([sys.executable, installed, "--version"], capture_output=True, text=True).stdout
+assert "99.0.0" in out, out
+# anything wrong with the download leaves the installed Kemper exactly as it was
+for body, digest, expect in ((new.encode(), "sha256:0", "doesn't match"), (new.encode()[:-50], "sha256:" + hashlib.sha256(new.encode()).hexdigest(), "doesn't match"),
+                             (source.encode(), None, "isn't what it says"), ((new + "\ndef broken(:\n").encode(), None, "newer Python")):
+    offer("99.0.0", body, digest)
+    code, out, now = update()
+    assert code == 1 and expect in out and now == source, out
+offer("99.0.0", new.encode())
+os.mkdir(os.path.join(os.path.dirname(installed), ".git"))
+code, out, now = update()
+assert code == 1 and "git pull" in out and now == source, out
+shutil.rmtree(os.path.dirname(installed))
+server.shutdown()
+assert k.version_numbers("v3.10.0") > k.version_numbers("3.9.9")
+
 code, out = cli("--help")
 assert code == 0 and "--doctor" in out and "--cli" in out
 print("ok")

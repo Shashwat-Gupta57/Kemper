@@ -1,6 +1,6 @@
 # Kemper documentation
 
-Kemper (Key Mapper) types a character or text when you press a key combo, in any Windows app. This page covers everything in detail. For a quick start, see the [README](../README.md).
+Kemper (Key Mapper) types text, presses other key combos, or both when you press a key combo, in any app on Windows, macOS and Linux. This page covers everything in detail. For a quick start, see the [README](../README.md).
 
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
@@ -10,8 +10,10 @@ Kemper (Key Mapper) types a character or text when you press a key combo, in any
 - [Command line reference](#command-line-reference)
 - [Writing combos](#writing-combos)
 - [What text can be typed](#what-text-can-be-typed)
+- [Pressing other combos](#pressing-other-combos)
 - [Settings file](#settings-file)
 - [Running in the background and at startup](#running-in-the-background-and-at-startup)
+- [Updates](#updates)
 - [Uninstalling](#uninstalling)
 - [How Kemper works](#how-kemper-works)
 - [Troubleshooting](#troubleshooting)
@@ -90,11 +92,13 @@ Open it by running `kemper.pyw` (double-click works), or with `python kemper.pyw
 | **Quit** | Stops Kemper completely. Shortcuts stop working until you start it again |
 | **Start with Windows** (**Start at login** on macOS and Linux) | Starts Kemper, hidden, every time you sign in |
 | **Desktop shortcut** | Puts a *Kemper* shortcut, with Kemper's icon, on your desktop. Double-clicking it opens Kemper |
+| **Check for updates** | Looks for a newer Kemper once a day. When there is one, an **Update** button appears. See [Updates](#updates) |
 | **Appearance** | System follows your Windows light or dark setting as it changes. Light and Dark force one look |
 | **Quick picker** switch | Turns the [quick picker](#quick-picker) on or off |
 | **Open it with** | The quick picker's combo. Click it and press new keys to change it. Default: Ctrl + Alt + K |
 | **Key box** | Click it, then press a combo. Esc or clicking elsewhere cancels |
 | **Text field** | What the combo types. Paste anything, including emoji |
+| **+ Keys** | Opens **Press first** and **Then press**, for combos to press before or after the text. See [Pressing other combos](#pressing-other-combos) |
 | **Red minus** | Deletes that shortcut |
 | **Add Shortcut** | Adds a row and starts recording its combo right away |
 | **Save** (Ctrl + S) | Saves and applies your changes. It's only enabled when there's something valid to save |
@@ -113,7 +117,7 @@ The quick picker is for shortcuts you don't remember. Press its combo (**Ctrl + 
 |---|---|
 | Type | Filter by the text or by the combo's name (`2`, `alt`, `€`) |
 | ↑ ↓, or hover | Move the highlight |
-| Enter, or click | Type the highlighted text into the app you were in |
+| Enter, or click | Run the highlighted shortcut in the app you were in |
 | Esc, click elsewhere, or press the combo again | Close it without typing anything |
 | Drag the top strip (the one with the small handle) | Move the panel |
 
@@ -141,6 +145,7 @@ The question shows the keypack's name, its file and every shortcut in it, with w
 |---|---|---|
 | Red | Clashes with one of your shortcuts, with your quick picker, or with another shortcut in the keypack | Adds it. Both rows turn red in your list |
 | Orange | Takes over a key you probably use a lot: a Ctrl + letter that apps rely on (copy, paste, save, …) or a key with no modifier but Shift | Adds it. Check whether you really want it |
+| Orange, *Presses keys* | Presses other combos for you, shown in brackets and in full. Read these before importing a stranger's keypack: keys can do anything you can | Adds it |
 | Gray | You already have exactly this shortcut | Skips it |
 | *none* | New and clash-free | Adds it |
 
@@ -166,7 +171,7 @@ The question shows the keypack's name, its file and every shortcut in it, with w
    - **File name:** the `.kmppck` file's name. It starts out matching the keypack name, but you can change it; the name inside the file stays the same.
    - **Folder:** where to save it. Click **Choose…** to pick one. Kemper asks before replacing a file that's already there.
 
-Like Kemper itself, the editor won't export while shortcuts clash or are missing keys or text. If you close the editor with changes you haven't exported, it asks first.
+Like Kemper itself, the editor won't export while shortcuts clash or have nothing to type or press. **+ Keys** works here too, as in the main window. If you close the editor with changes you haven't exported, it asks first.
 
 ### Making keypacks with AI
 
@@ -208,7 +213,7 @@ A keypack is a UTF-8 JSON file:
 | Field | Meaning |
 |---|---|
 | `format` | Always `"kemper-keypack"` |
-| `version` | `1`. Optional; Kemper assumes 1 |
+| `version` | `1`, or `2` when any shortcut presses keys, so that Kempers older than 3.3 refuse it instead of leaving the keys out. Optional; Kemper assumes 1 |
 | `name` | What people see when importing. Optional; without it, Kemper uses the file name |
 | `description` | One sentence about the keypack. Optional; the Marketplace shows it |
 | `made_with` | Informational only |
@@ -217,6 +222,13 @@ A keypack is a UTF-8 JSON file:
 Each shortcut takes one of two forms:
 - **Readable:** `{ "keys": "Ctrl+Alt+E", "text": "€" }`. `keys` uses the [combo syntax](#writing-combos), so case and spaces don't matter. This is what Kemper writes, and what people and AI should write.
 - **Exact:** `{ "mods": [...], "vk": ..., "key": ..., "text": ... }`, the same fields as the [settings file](#settings-file). Kemper writes it only for the rare key that has no readable name, like the number pad's `+`.
+
+To press combos, add `before`, `after` or both. Each is a list with any number of combos, in either form, and `text` is then optional:
+
+```json
+{ "keys": "Alt+2", "text": "²", "after": ["Ctrl+Shift+S"] },
+{ "keys": "Alt+3", "after": ["Ctrl+K"] }
+```
 
 Kemper refuses a keypack that:
 - is bigger than 1 MB
@@ -267,12 +279,26 @@ Lists your shortcuts. Line breaks in the text show as `⏎`.
 
 ### `--add COMBO TEXT`
 
-Adds a shortcut. Quote both values. Kemper refuses a combo that's already used and tells you which text it types.
+Adds a shortcut. Quote both values. Kemper refuses a combo that's already used and tells you what it does.
 
 ```console
 > python kemper.pyw --add "Ctrl+Alt+E" "€"
 Added Ctrl + Alt + E  →  €
 ```
+
+`--before` and `--after` add combos to press around the text, as many as you like. With them, the text is optional. Lists show the combos in brackets.
+
+```console
+> python kemper.pyw --add "Alt+2" "²" --after "Ctrl+Shift+S"
+Added Alt + 2  →  ² [Ctrl + Shift + S]
+
+> python kemper.pyw --add "Alt+3" --after "Ctrl+K" "Ctrl+S"
+Added Alt + 3  →  [Ctrl + K] [Ctrl + S]
+```
+
+### `--update`
+
+Installs the latest version of Kemper, if there's a newer one. See [Updates](#updates).
 
 ### `--remove COMBO`
 
@@ -396,6 +422,26 @@ Anything Unicode: accented letters, symbols, math (², ₂, ∑, √), arrows, e
 
 A line break in the text presses Enter. The window's text field is single-line, so add multi-line text by editing the [settings file](#settings-file) and writing `\n` in the JSON string.
 
+## Pressing other combos
+
+A shortcut can also press key combos: before its text, after it, or instead of it. Each part is optional.
+
+| You want | Set |
+|---|---|
+| Alt + 2 types ², then saves with Ctrl + Shift + S | Text `²`, *Then press* Ctrl + Shift + S |
+| Alt + 3 presses Ctrl + K | No text, *Then press* Ctrl + K |
+| Ctrl + Alt + M replaces everything in a field and moves on | *Press first* Ctrl + A, text, *Then press* Tab |
+
+In the window, click **+ Keys** on a shortcut, then **+ Record** and press the combo. Repeat it for as many as you want; they're pressed in order. Click a combo to change it, or ✕ to remove it.
+
+**Write…** is for combos your system catches before Kemper can record them, like Alt + Tab or Win + R. Write them as in [Writing combos](#writing-combos).
+
+Good to know:
+- **They reach the app, not Kemper.** If a shortcut presses a combo that another shortcut uses, the app gets the real combo. Shortcuts don't set each other off, so they can't loop.
+- **Kemper waits a moment between steps:** about 0.2 seconds between a combo and the text after it, and half a second after a Win combo, so whatever it opened is ready for typing. A slower app may miss text that comes right after a combo.
+- **Some combos can't be pressed by any program,** like Ctrl + Alt + Delete and Win + L on Windows.
+- Kemper presses keys on your behalf, so they do exactly what they would if you pressed them.
+
 ## Settings file
 
 Kemper keeps its settings in `mappings.json`, in each system's usual place:
@@ -425,10 +471,12 @@ Set the `KEMPER_HOME` environment variable to use another folder. `--status` sho
 | `mods` | Any of `Ctrl`, `Alt`, `Shift`, `Win` |
 | `vk` | The key, as a Windows [virtual-key code](https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes) on every system (50 is `2`), so settings move between systems |
 | `key` | The key's name, shown in the window |
-| `text` | What gets typed |
+| `text` | What gets typed. Can be empty when `before` or `after` is there |
+| `before`, `after` | Optional lists of combos to press before and after the text, each with `mods`, `vk` and `key` |
 | `appearance` | `system`, `light` or `dark` |
 | `active` | `false` when Kemper is deactivated |
 | `picker` | The quick picker: whether it's on, and its combo |
+| `updates` | `false` to stop checking for updates |
 
 You can edit the file by hand. Afterwards, restart Kemper, or run any setting command so a running Kemper reloads it. Run `--doctor` to check your edit. Kemper never saves a file with conflicts or empty entries, and it saves atomically, so a crash can't leave a half-written file.
 
@@ -454,6 +502,17 @@ You can edit the file by hand. Afterwards, restart Kemper, or run any setting co
   macOS's Spotlight and Launchpad only list app bundles, which a single Python file isn't. Start it from Terminal, or turn on **Start at login**.
 
 Why not a *service* (or daemon)? Services run outside your desktop session, where they can't see your keyboard or type into your apps, so a hotkey tool can't be one. Starting at sign-in is the standard way to do it.
+
+## Updates
+
+Kemper's window checks GitHub for a newer release when it starts and once a day after that. When it finds one, *Kemper x.y.z is ready* appears near the top of the window. Click **Update**: Kemper downloads it, checks it, replaces `kemper.pyw`, and closes and opens again by itself. Your shortcuts and settings stay as they are.
+
+- `python kemper.pyw --update` does the same from a terminal, and restarts a running window. If you use `--cli` mode, stop and start it yourself.
+- Kemper never updates without asking. Turn the check off with **Check for updates** in the window.
+- The download must match the SHA-256 GitHub publishes for the release. If it doesn't, or anything else is wrong with it, nothing changes.
+- The version you had is kept as `kemper-previous.pyw` in the [settings folder](#settings-file). To go back, copy it over `kemper.pyw`.
+- A copy inside a git repository isn't replaced. Update it with `git pull`.
+- Kemper 3.2 and older can't update themselves. Download `kemper.pyw` once from the [releases page](https://github.com/Shashwat-Gupta57/Kemper/releases/latest) and put it in the old one's place.
 
 ## Uninstalling
 
@@ -483,8 +542,9 @@ Kemper is one Python file. Besides the standard library it uses pywebview for th
 
 - **Hotkeys.** Each shortcut is registered with the Win32 [`RegisterHotKey`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey) function on a dedicated thread. Windows delivers the combo to Kemper and swallows it, so the app you're in never sees it.
 - **Typing.** When a combo fires, Kemper first taps an unassigned key, so releasing Alt doesn't open the app's menu bar. That's the same trick AutoHotkey uses. Kemper then waits until you let go of the modifier keys and types the text with [`SendInput`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) in Unicode mode, which doesn't depend on the keyboard layout. Characters outside the basic plane, such as emoji, are sent as UTF-16 surrogate pairs.
+- **Pressing combos.** These also go through `SendInput`, as real key codes. Windows would hand them straight back to Kemper if they matched one of its hotkeys, so Kemper lets go of those hotkeys for a moment and takes them back afterwards.
 - **Window.** The interface is HTML/CSS/JS kept inside `kemper.pyw` and shown with pywebview, which uses Edge WebView2. The page calls into Python through pywebview's JS bridge, and the title bar follows dark mode through DWM.
-- **One instance, and CLI control.** The running Kemper listens on `127.0.0.1:47321` for a few short commands: `show`, `quit`, `reload`, `ping`, and `keypack` followed by a file path. That's how a second launch shows the window, how double-clicking a keypack reaches a running Kemper, and how CLI changes reach it. It only accepts connections from your own PC.
+- **One instance, and CLI control.** The running Kemper listens on `127.0.0.1:47321` for a few short commands: `show`, `quit`, `reload`, `restart`, `ping`, and `keypack` followed by a file path. That's how a second launch shows the window, how double-clicking a keypack reaches a running Kemper, and how CLI changes reach it. It only accepts connections from your own PC.
 - **Keypacks.** The Keypack Editor is a third window that uses the main window's styles. Keypack files are validated in Python, as untrusted input, before anything is shown, and conflicts are worked out in Python too, so the window and the files follow the same rules.
 - **Icon.** Kemper's icon is stored inside `kemper.pyw` as PNG data. At startup it's written to `%APPDATA%\Kemper\kemper.ico`, because the window title bar and the desktop shortcut need a real file. Kemper also gives itself its own taskbar identity (an AppUserModelID), so the taskbar shows its icon instead of Python's.
 - **Quick picker.** A second, borderless window that's created hidden and registered under its own hotkey. When the combo fires, Kemper remembers which window had focus, puts the panel by the mouse and shows it. When you pick, Kemper hides the panel, gives focus back to that window and types the text there, the same way as a normal shortcut.
@@ -495,11 +555,12 @@ Kemper is one Python file. Besides the standard library it uses pywebview for th
 - **Keys are stored the same way everywhere,** as Windows virtual-key codes. Tables inside `kemper.pyw` translate them to macOS key codes and X11 keysyms.
 - **macOS:**
   - Hotkeys come from a Quartz event tap, created through pynput. Kemper checks each key press there and drops its own combos, so the app in front never sees them.
-  - Typing uses Quartz Unicode key events.
+  - Typing uses Quartz Unicode key events. Combos Kemper presses carry a mark, so its own event tap lets them through to the app.
   - This is why macOS asks for Input Monitoring and Accessibility.
 - **Linux:**
   - Hotkeys are X11 key grabs on the root window, so the combos go to Kemper and not the app in front. They're grabbed with every Caps Lock and Num Lock state so those don't matter.
   - Typing uses the X11 test extension through python-xlib, the same way `xdotool` works: a character missing from the keyboard layout gets a spare key code mapped to it for a moment.
+  - X11 sends every key to Kemper until the combo's key is released, so Kemper waits for that before it types or presses anything. It also lets go of its own grabs on combos it's about to press.
   - Wayland sessions don't allow global key grabs at all, which is why Kemper needs Xorg.
 - **Start at sign-in, the desktop shortcut and `.kmppck` files** use each system's standard places: LaunchAgents on macOS, and XDG autostart, `.desktop` files and the shared MIME database on Linux.
 
@@ -519,7 +580,9 @@ Start with `python kemper.pyw --doctor`. It catches most problems and prints the
 | Linux: Copy instructions doesn't copy | Install a clipboard tool: `sudo apt install xclip`. |
 | The quick picker doesn't open | It needs the window version of Kemper, not `--cli`. Check that it's switched on and that its combo isn't red or taken (`--doctor`). |
 | Double-clicking a `.kmppck` doesn't open Kemper | Open Kemper's window once; it links the file type. If Windows asks which app to use, pick Kemper's. `--doctor` shows whether the link is in place. |
-| *"This keypack was made by a newer Kemper"* | Update `kemper.pyw` from the [releases page](https://github.com/Shashwat-Gupta57/Kemper/releases). |
+| *"This keypack was made by a newer Kemper"* | Click **Update** in Kemper's window or run `--update`. Before 3.3, download `kemper.pyw` from the [releases page](https://github.com/Shashwat-Gupta57/Kemper/releases/latest). |
+| A shortcut's text goes missing after a combo it presses first | The app took longer than Kemper waits to open what the combo opened. Split it into two shortcuts. |
+| *"Kemper couldn't update"* | The message says why. You can always download `kemper.pyw` from the [releases page](https://github.com/Shashwat-Gupta57/Kemper/releases/latest) and replace the old file. |
 | Text appears in the wrong app | Kemper types into whichever window has focus when you press the combo. |
 | A combo works everywhere except one app | Apps running as administrator ignore input from normal apps. That's a Windows rule. Run Kemper as administrator too, if you need it there. |
 | Port 47321 is used by another program | Change `PORT` near the top of `kemper.pyw`. |
@@ -567,9 +630,11 @@ python test_kemper.py
 `test_kemper.py` checks:
 - conflict detection, save validation and combo parsing
 - Unicode encoding
+- what shortcuts press, and in which order
 - the CLI, run end to end against a throwaway settings folder
+- updates, against a local stand-in for GitHub
 
-It needs no GUI or display, and CI runs it on Windows, macOS and Linux on every push. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+It needs no GUI or display, and CI runs it on Windows, macOS and Linux on every push. `test_keys.py` uses real hotkeys and real key presses, on Linux (in a virtual display) and macOS. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Code layout inside `kemper.pyw`, top to bottom:
 - Win32 input: hotkeys and typing

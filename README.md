@@ -38,6 +38,12 @@ A symbol, an accent, an emoji, a whole sentence: if you can paste it, Kemper can
 </tr>
 </table>
 
+### It can press keys too
+
+<img src="docs/images/keys.png" alt="Two shortcuts in Kemper: Alt + 2 types ² and then presses Ctrl + Shift + S, and Alt + 3 presses Ctrl + K">
+
+A shortcut can press other combos before its text, after it, or instead of it. Alt + 2 can type ² and save the file. Alt + 3 can simply press Ctrl + K. Click **+ Keys** and add as many as you like.
+
 Close the window and your shortcuts keep working. **Deactivate** pauses them all in one click, and **Quit** stops Kemper.
 
 <br>
@@ -123,6 +129,8 @@ python3 -m venv --system-site-packages ~/.kemper
 Kemper needs an **X11 session**: on Ubuntu's login screen, click the gear and pick **Ubuntu on Xorg**. Wayland doesn't let any app have global hotkeys.
 </details>
 
+From 3.3 on, Kemper tells you when there's a new version and [updates itself](docs/DOCUMENTATION.md#updates) when you click **Update**.
+
 Something not working? `python kemper.pyw --doctor` checks your setup and says how to fix each problem.
 
 <br>
@@ -150,7 +158,7 @@ Added Alt + 2  →  ²
 | *(none)* | Open the window |
 | `--cli` | Run in the terminal with no window. Ctrl+C stops it |
 | `--keys` | List your shortcuts |
-| `--add COMBO TEXT` | Add a shortcut |
+| `--add COMBO TEXT` | Add a shortcut. `--before` and `--after` add combos to press |
 | `--remove COMBO` | Remove a shortcut |
 | `--picker COMBO` / `on` / `off` | Set the quick picker's combo, or turn it on or off |
 | `--activate` / `--deactivate` | Turn all shortcuts on or off |
@@ -161,6 +169,7 @@ Added Alt + 2  →  ²
 | `--status` | Is Kemper running? Where are its files? |
 | `--doctor` | Find problems and say how to fix them |
 | `--show` / `--quit` | Open the window of the running Kemper, or stop it |
+| `--update` | Install the latest version |
 | `--uninstall` | Remove Kemper from this computer |
 | `--help`, `--version` | Help, version |
 

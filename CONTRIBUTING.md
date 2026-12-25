@@ -14,7 +14,7 @@ Thanks for helping. Kemper is small on purpose, so please keep changes small and
 1. Fork the repo and create a branch.
 2. Make your change in `kemper.pyw`. Kemper is a single file on purpose; please keep it that way.
 3. Add or update a check in `test_kemper.py` for any new logic.
-4. Run the tests (on any system):
+4. Run the tests (on any system). CI also runs `test_keys.py`, which presses real keys, on Linux and macOS:
 
    ```powershell
    python -m pip install -r requirements.txt
@@ -37,6 +37,7 @@ The [Marketplace](marketplace) is a folder of `.kmppck` files. To add yours:
    - load in Kemper without errors
    - use Ctrl or Alt in every combo, and leave Ctrl + C, V, S and the other everyday shortcuts alone
    - stay off the quick picker's combo (Ctrl + Alt + K) and off Ctrl + Shift + digits, which Windows keeps for itself
+   - if it presses keys, press none with Win, and only what its description says
    - share no combo with any other Marketplace keypack, so people can import all of them
 6. Open a pull request. The website picks up the new keypack as soon as it's merged.
 

@@ -40,7 +40,7 @@ jobs:
           for path in sorted(glob.glob("marketplace/*.kmppck")):
               pack = json.load(open(path, encoding="utf-8"))
               packs.append({"file": os.path.basename(path), "name": pack["name"], "description": pack["description"],
-                            "mappings": [{"keys": m["keys"], "text": m["text"]} for m in pack["mappings"]]})
+                            "mappings": [{n: m[n] for n in ("keys", "text", "before", "after") if n in m} for m in pack["mappings"]]})
           assert packs, "no keypacks in marketplace/"
           json.dump(packs, open("_site/marketplace/index.json", "w", encoding="utf-8"), ensure_ascii=False)
           EOF

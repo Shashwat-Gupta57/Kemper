@@ -21,3 +21,14 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python test_kemper.py
+      - name: Press real keys
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q xvfb
+          pip install -q python-xlib
+          xvfb-run -a python test_keys.py
+      - name: Press real keys
+        if: runner.os == 'macOS'
+        run: |
+          pip install -q pynput
+          python test_keys.py
